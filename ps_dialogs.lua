@@ -18,9 +18,12 @@
       "OK" suelto de KOReader) y se muestra como cartel.
 ]]--
 
-local Geom      = require("ui/geometry")
-local UIManager = require("ui/uimanager")
-local Widget    = require("ui/widget/widget")
+local Device         = require("device")
+local Geom           = require("ui/geometry")
+local GestureRange   = require("ui/gesturerange")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local UIManager      = require("ui/uimanager")
+local Widget         = require("ui/widget/widget")
 
 -- Si por lo que sea los carteles propios no cargan, el plugin sigue andando con los de KOReader
 local ok_load, Toast, Sheet, _ = pcall(function()
@@ -79,6 +82,63 @@ end
 
 M.InfoMessage = Info
 M.Notification = Info
+
+-- ── Cartel que se cierra con un toque ──────────────────────────────────────
+-- Para un trabajo largo que el usuario puede cancelar ("Searching… (tap to cancel)"): se queda hasta que quien lo
+-- mostró lo cierre, y un toque en cualquier parte (o cualquier tecla) lo cierra, como el InfoMessage de KOReader.
+-- Quien espera el cierre (Trapper) ve el cartel cerrado y corta el trabajo. Como el cartel de arriba, no tiene
+-- tamaño propio (no repinta la pantalla); solo el toque lo atrapa.
+local Cancelable = InputContainer:extend{
+    name = "page_scrubber_info_cancelable",
+    modal = true,
+    text = "",
+    dismiss_callback = nil,
+}
+
+function Cancelable:init()
+    self.dimen = Geom:new{ x = 0, y = 0, w = 0, h = 0 }
+    if Device:isTouchDevice() then
+        local Screen = Device.screen
+        self.ges_events = {
+            TapClose = { GestureRange:new{
+                ges = "tap",
+                range = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
+            } },
+        }
+    end
+    if Device:hasKeys() then
+        self.key_events = { AnyKeyPressed = { { Device.input.group.Any } } }
+    end
+end
+
+function Cancelable:getSize() return self.dimen end
+function Cancelable:paintTo() end
+function Cancelable:free() end
+
+function Cancelable:onShow()
+    self.entry = Toast.show(self.text, { persistent = true })
+    return false
+end
+
+function Cancelable:onTapClose()
+    UIManager:close(self)
+    return true
+end
+Cancelable.onAnyKeyPressed = Cancelable.onTapClose
+
+function Cancelable:onCloseWidget()
+    if self.entry then
+        Toast.dismiss(self.entry)
+        self.entry = nil
+    end
+    if self.dismiss_callback then
+        local cb = self.dismiss_callback
+        self.dismiss_callback = nil
+        pcall(cb)
+    end
+end
+
+M.Cancelable = Cancelable
 
 -- ── Pregunta (ConfirmBox) ──────────────────────────────────────────────────
 local Confirm = {}

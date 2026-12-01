@@ -41,10 +41,10 @@ if not ok_kb then
     KKKeyboard = nil
 end
 
--- Ajuste Reading Pop-Ups > Notes menu > KiKome keyboard (encendido por defecto)
+-- Los diálogos del plugin siempre usan el teclado de KiKome (si no carga, el de KOReader). Quien no quiere el
+-- teclado de KiKome apaga el Menu notes (Reading Pop-Ups > Notes menu) y queda el editor de notas de KOReader.
 local function useKikomeKeyboard()
-    if not KKKeyboard then return false end
-    return not (G_reader_settings and G_reader_settings:readSetting("page_scrubber_kikome_keyboard") == false)
+    return KKKeyboard ~= nil
 end
 
 -- Con el teclado de KiKome el texto lo sigue manejando el InputText de KOReader (cursor, scroll,

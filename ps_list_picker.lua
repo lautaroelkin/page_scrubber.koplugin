@@ -54,6 +54,7 @@ local C_LOCKED = Blitbuffer.Color8(0x99)
 
 local U, face, fixed, pill, tail = Kit.U, Kit.face, Kit.fixed, Kit.pill, Kit.tail
 local iconWidget, subtitleColor, inside, _ = Kit.iconWidget, Kit.subtitleColor, Kit.inside, Kit._
+local fitTitle = Kit.fitTitle
 
 local Picker = InputContainer:extend{
     name = "page_scrubber_list_picker",
@@ -61,6 +62,11 @@ local Picker = InputContainer:extend{
     dithered = true,
     title = nil, action_label = nil, subtitle = nil, rows = nil,
     can_finish = nil, on_tap = nil, on_finish = nil, empty_text = nil, on_close = nil,
+    -- Opcionales (la lista de resultados de la búsqueda los usa):
+    cancel_label = nil,       -- texto de la izquierda (por defecto "Cancel")
+    item_row = nil,           -- function(picker, row, row_w, row_h) -> widget: dibuja las filas por su cuenta
+    row_scale = nil,          -- alto base de una fila, como fracción del ancho de la pantalla (por defecto 0.14)
+    action_keep_open = nil,   -- la píldora de la derecha no cierra la lista: solo llama a on_finish
 }
 
 function Picker:init()
@@ -119,12 +125,12 @@ function Picker:itemRow(row, row_w, row_h)
     local fg = row.locked and C_LOCKED or BLACK
     local text = VerticalGroup:new{
         align = "left",
-        TextWidget:new{ text = row.text or "", face = face(17), fgcolor = fg, max_width = text_w },
+        TextWidget:new{ text = row.text or "", face = face(16), fgcolor = fg, max_width = text_w },
     }
     if row.sub and row.sub ~= "" then
         text[#text + 1] = VerticalSpan:new{ width = U(3) }
         text[#text + 1] = TextWidget:new{
-            text = row.sub, face = face(13),
+            text = row.sub, face = face(14),
             fgcolor = row.locked and C_LOCKED or subtitleColor(), max_width = text_w,
         }
     end
@@ -164,12 +170,11 @@ function Picker:build()
     local can = self:canFinish()
     local label = self.action_label or _("Add")
     local create, create_w = pill(label, U(40), can and BLACK or C_FIELD, can and WHITE or C_PLACEHOLDER, true)
-    local cancel = TextWidget:new{ text = _("Cancel"), face = face(17) }
+    local cancel = TextWidget:new{ text = self.cancel_label or _("Cancel"), face = face(16) }
     local side_w = math.max(create_w, cancel:getSize().w) + U(8)
-    local title = TextWidget:new{
-        text = self.title or "", face = face(18), bold = true,
-        max_width = math.max(U(60), content_w - 2 * side_w - gap),
-    }
+    local title_text = self.title
+    if type(title_text) == "function" then title_text = title_text(self) end
+    local title = fitTitle(title_text or "", math.max(U(60), content_w - 2 * side_w - gap))
     body[#body + 1] = fixed(content_w, header_h, HorizontalGroup:new{
         align = "center",
         LeftContainer:new{ dimen = Geom:new{ w = side_w, h = header_h }, cancel },
@@ -201,7 +206,9 @@ function Picker:build()
     local list_h = H - U(20) - y
     local bar_w, bar_gap, arrow = U(28), U(10), U(24)
     local row_w = content_w - bar_w - bar_gap
-    local base_h = math.floor(W * 0.14)
+    -- Con row_scale propio (resultados de búsqueda) el alto sale del lado corto de la pantalla: en horizontal las filas
+    -- no se estiran con el ancho
+    local base_h = math.floor((self.row_scale and math.min(W, H) or W) * (self.row_scale or 0.14))
     local per_page = math.max(1, math.floor(list_h / base_h))
     local row_h = math.floor(list_h / per_page)
     if row_h > math.floor(base_h * 1.4) then row_h = base_h end
@@ -218,7 +225,7 @@ function Picker:build()
         rows[#rows + 1] = CenterContainer:new{
             dimen = Geom:new{ w = row_w, h = list_h },
             TextWidget:new{
-                text = self.empty_text or _("Nothing here."), face = face(15),
+                text = self.empty_text or _("Nothing here."), face = face(16),
                 fgcolor = subtitleColor(), max_width = row_w,
             },
         }
@@ -227,7 +234,7 @@ function Picker:build()
     for i = 1, per_page do
         local row = self.items[first + i]
         if not row then break end
-        rows[#rows + 1] = self:itemRow(row, row_w, row_h)
+        rows[#rows + 1] = (self.item_row and self.item_row(self, row, row_w, row_h)) or self:itemRow(row, row_w, row_h)
         self.row_hits[#self.row_hits + 1] = {
             rect = Geom:new{ x = margin, y = y + used, w = row_w, h = row_h }, row = row,
         }
@@ -271,6 +278,10 @@ end
 
 function Picker:finish()
     if not self:canFinish() then return end
+    if self.action_keep_open then
+        if self.on_finish then self.on_finish(self) end
+        return
+    end
     self:markClosed()
     UIManager:close(self, "ui")
     if self.on_finish then self.on_finish(self) end

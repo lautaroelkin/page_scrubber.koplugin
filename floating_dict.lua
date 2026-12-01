@@ -195,12 +195,8 @@ end
 local function getScale()
     return (G_reader_settings and G_reader_settings:readSetting("page_scrubber_popup_scale")) or 1.0
 end
+-- (Ya no hay un ajuste de tamaño de texto: es automático; para agrandar o achicar, UI Scale (%))
 local function getTextOffset()
-    if not G_reader_settings then return 0 end
-    local size = G_reader_settings:readSetting("page_scrubber_text_size")
-    if size == "small" then return -5
-    elseif size == "large" then return 5
-    end
     return 0
 end
 local function scale(px)

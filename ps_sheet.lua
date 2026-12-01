@@ -163,7 +163,7 @@ function Options:build()
             end
             local chip = { id = opt.id, src = src, selected = selected }
             chip.label = keep(TextWidget:new{
-                text = opt.label, face = face(15), fgcolor = selected and WHITE or BLACK,
+                text = opt.label, face = face(16), fgcolor = selected and WHITE or BLACK,
                 max_width = w - 2 * inset - 2 * chip_pad - icon_size - icon_gap,
             })
             if opt.icon then chip.image = keep(iconWidget(opt.icon, icon_size, BLACK)) end
@@ -436,7 +436,7 @@ function Confirm:build()
     self.msg = nil
     if self.message and self.message ~= "" then
         self.msg = keep(TextBoxWidget:new{
-            text = self.message, face = face(has_title and 15 or 17), width = inner,
+            text = self.message, face = face(16), width = inner,
             fgcolor = has_title and C_SECONDARY or BLACK, alignment = "left",
         })
         self.msg_pos = { x = inset, y = y }

@@ -14,6 +14,7 @@ local UIManager       = require("ui/uimanager")
 local Event           = require("ui/event")
 local logger          = require("logger")
 local ScrubberState   = require("scrubber_state")
+local DogearManager   = require("dogear_manager")
 local Notification    = require("ps_dialogs").Notification
 local _               = require("ps_i18n").gettext
 local util            = require("util")
@@ -23,11 +24,8 @@ local ok_iw, IconWidget     = pcall(require, "ui/widget/iconwidget")
 local Screen = Device.screen
 local plugin_path = debug.getinfo(1, "S").source:match("^@?(.*[/\\])") or "./"
 
+-- (Ya no hay un ajuste de tamaño de texto: es automático; para agrandar o achicar, UI Scale (%))
 local function getTextOffset()
-    if not G_reader_settings then return 0 end
-    local size = G_reader_settings:readSetting("page_scrubber_text_size")
-    if size == "small" then return -2
-    elseif size == "large" then return 2 end
     return 0
 end
 
@@ -350,7 +348,7 @@ local PRESSED_TAB_BG = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_GRAY_D or Bli
 local STATUS_DIVIDER    = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
 local STATUS_PRESSED_BG = Blitbuffer.COLOR_GRAY_D or Blitbuffer.COLOR_LIGHT_GRAY
 
--- Switch del frontlight (más chico que el de KiKome, que es 52 x 28)
+-- Switch del frontlight (más chico que el de KiKome, que es 52 x 28); ver paintSwitch
 local SWITCH_W = 40
 local SWITCH_H = 22
 
@@ -397,7 +395,7 @@ function ScrubberMenu:init()
     self.icon_warehouse = loadSvg("warehouse.svg", icon_sz, icon_sz)
     self.icon_wifi = loadSvg("zero.svg", icon_sz, icon_sz)
     self.icon_search = loadSvg("search.svg", scale(18), scale(18))
-    self.icon_rotate = loadSvg("rotate-screen.svg", icon_sz, icon_sz)
+    self.icon_rotate = loadSvg("rotate-screen.svg", scale(22), scale(22))
     -- Íconos de las píldoras de la pestaña Aa: columnas (una / dos) y modo de vista (página / continuo)
     self.icon_col_one = loadSvg("columns-one.svg", scale(20), scale(20))
     self.icon_col_two = loadSvg("columns-two.svg", scale(20), scale(20))
@@ -408,8 +406,9 @@ function ScrubberMenu:init()
     self.icon_expand = loadSvg("expand.svg", scale(20), scale(20))
     self.icon_underline = loadSvg("underline.svg", scale(20), scale(20))
     self.icon_droplet2 = loadSvg("droplet2.svg", scale(20), scale(20))
+    self.icon_dogear = loadSvg("gravity-ui--bookmark.svg", scale(20), scale(20))
     -- Botón "More" (⋮) de la pestaña Aa y estrella de "valor por defecto" (Aa y More)
-    self.icon_more = loadSvg("more.svg", icon_sz, icon_sz)
+    self.icon_more = loadSvg("more.svg", scale(22), scale(22))
     self.icon_pin = loadSvg("img-folder-fav-filled.svg", scale(12), scale(12))
     -- Selector propio de opciones: chevrón izquierdo y estrella vacía / rellena (predeterminado)
     self.icon_chev_left = loadSvg("chevron-left.svg", scale(16), scale(16))
@@ -624,20 +623,89 @@ local function paintBatteryIcon(bb, x, y, w, h, pct)
     if fw > 0 and fh > 0 then bb:paintRect(fx, fy, fw, fh, BLACK) end
 end
 
--- Switch on / off pintado a mano (igual que el de KiKome): así queda exactamente centrado en su fila y no depende
--- de ningún glifo de la fuente. Encendido: píldora negra con la perilla blanca a la derecha.
--- Apagado: píldora blanca con borde negro y la perilla negra a la izquierda.
-local function paintSwitch(bb, x, y, w, h, on)
-    local border = math.max(2, scale(2))
-    local gap = math.max(2, scale(2))
-    local r = math.floor(h / 2)
-    paintRoundRect(bb, x, y, w, h, r, Blitbuffer.COLOR_BLACK)
-    if not on then
-        paintRoundRect(bb, x + border, y + border, w - border * 2, h - border * 2, math.max(1, r - border), Blitbuffer.COLOR_WHITE)
+-- Nivel de gris (0 = negro, 255 = blanco) de un color de Blitbuffer
+local function colorLevel(c)
+    local ok, c8 = pcall(function() return c:getColor8() end)
+    return (ok and c8 and tonumber(c8.a)) or 0
+end
+
+-- Píldora (o círculo, si w == h) con el borde suavizado: los píxeles del contorno se mezclan entre el color de
+-- la píldora (fg) y el del fondo donde se apoya (bg). paintRoundRect no suaviza y a este tamaño deja las
+-- curvas escalonadas y de grosor desparejo. La cobertura de cada píxel de las puntas se calcula una sola vez por alto.
+local _aa_caps = {}
+local function aaCaps(h)
+    local c = _aa_caps[h]
+    if c then return c end
+    local r = h / 2
+    local n = math.ceil(r)
+    local cols = {}
+    for i = 0, n - 1 do
+        local dx = math.max(0, r - (i + 0.5))
+        local col = { edges = {} }
+        for j = 0, h - 1 do
+            local dy = r - (j + 0.5)
+            local cov = math.max(0, math.min(1, r - math.sqrt(dx * dx + dy * dy) + 0.5))
+            if cov >= 0.999 then
+                col.f0 = col.f0 or j
+                col.f1 = j
+            elseif cov > 0.02 then
+                col.edges[#col.edges + 1] = { j, cov }
+            end
+        end
+        cols[i + 1] = col
     end
-    local k = h - 2 * (border + gap)
-    local kx = on and (x + w - border - gap - k) or (x + border + gap)
-    paintRoundRect(bb, kx, y + border + gap, k, k, math.floor(k / 2), on and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK)
+    c = { n = n, cols = cols }
+    _aa_caps[h] = c
+    return c
+end
+
+local function paintAAPill(bb, x, y, w, h, fg, bg)
+    if w <= 0 or h <= 0 then return end
+    local Color8 = Blitbuffer.Color8
+    if not Color8 or w < h then
+        paintRoundRect(bb, x, y, w, h, math.floor(h / 2), fg)
+        return
+    end
+    local caps = aaCaps(h)
+    local n = caps.n
+    local fl, bl = colorLevel(fg), colorLevel(bg or Blitbuffer.COLOR_WHITE)
+    if w > 2 * n then bb:paintRect(x + n, y, w - 2 * n, h, fg) end
+    for i = 0, n - 1 do
+        local col = caps.cols[i + 1]
+        local lx, rx = x + i, x + w - 1 - i
+        if col.f0 then
+            local fh = col.f1 - col.f0 + 1
+            bb:paintRect(lx, y + col.f0, 1, fh, fg)
+            bb:paintRect(rx, y + col.f0, 1, fh, fg)
+        end
+        for _e, e in ipairs(col.edges) do
+            local c = Color8(math.floor(bl + (fl - bl) * e[2] + 0.5))
+            bb:paintRect(lx, y + e[1], 1, 1, c)
+            bb:paintRect(rx, y + e[1], 1, 1, c)
+        end
+    end
+end
+
+-- Switch on / off pintado a mano: así queda exactamente centrado en su fila y no depende de ningún glifo de la
+-- fuente. Misma familia que el slider de brillo que tiene debajo y que el control segmentado:
+--   · Encendido: riel negro (como el relleno del slider) con la perilla blanca a la derecha.
+--   · Apagado: riel gris suave, sin borde, con la perilla blanca de aro fino (la misma perilla del slider) a la izquierda.
+local function paintSwitch(bb, x, y, w, h, on)
+    local WHITE = Blitbuffer.COLOR_WHITE
+    local BLACK = Blitbuffer.COLOR_BLACK
+    local RAIL = Blitbuffer.COLOR_LIGHT_GRAY      -- el mismo gris del riel del slider
+    local RING = Blitbuffer.COLOR_DARK_GRAY       -- el mismo aro de la perilla del slider
+    local inset = math.max(2, scale(3))           -- el mismo margen que la cápsula del control segmentado
+    local k = h - 2 * inset
+    local ky = y + inset
+    local kx = on and (x + w - inset - k) or (x + inset)
+    paintAAPill(bb, x, y, w, h, on and BLACK or RAIL, WHITE)
+    if on then
+        paintAAPill(bb, kx, ky, k, k, WHITE, BLACK)
+    else
+        paintAAPill(bb, kx, ky, k, k, RING, RAIL)
+        paintAAPill(bb, kx + 1, ky + 1, k - 2, k - 2, WHITE, RING)
+    end
 end
 
 -- Píldora de superficie sutil (buscador del menú rápido, botones −/+, chips y botones del selector):
@@ -680,21 +748,19 @@ local function paintMiniStep(bb, bx, by, bw, bh, is_plus, pressed)
     end
 end
 
--- Control segmentado: píldora de contorno negro con dos opciones (ícono + etiqueta opcional).
--- La elegida va en una cápsula negra con contenido blanco; la otra, negro sobre blanco.
+-- Control segmentado: pista de relleno gris suave sin borde (misma familia que paintPill) con N opciones
+-- (ícono + etiqueta opcional). La elegida va en una cápsula negra con contenido blanco; las otras, negro sobre gris.
 local function paintSegmented(bb, x, y, w, h, icons, labels, selected, count)
     if type(labels) == "number" then
         selected = labels
         labels = nil
     end
     local n = count or 2   -- cantidad de segmentos (2 por defecto; 3 en EPUB: 1 col / 2 col / continuo)
-    local bw = math.max(2, scale(2))
     local r = math.floor(h / 2)
-    paintRoundRect(bb, x, y, w, h, r, Blitbuffer.COLOR_BLACK)
-    paintRoundRect(bb, x + bw, y + bw, w - bw * 2, h - bw * 2, math.max(1, r - bw), Blitbuffer.COLOR_WHITE)
+    paintRoundRect(bb, x, y, w, h, r, Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY)
 
     local seg_w = math.floor(w / n)
-    local inset = bw + scale(2)
+    local inset = scale(3)
     local sx = x + (selected - 1) * seg_w
     local sw = (selected == n) and (x + w - sx) or seg_w
     local ch = h - inset * 2
@@ -1634,8 +1700,12 @@ end
 
 -- Filas de la vista More (solo las opciones que este documento tiene)
 function ScrubberMenu:_moreRows()
+    local dogear_row = { id = "dogear", label = _("Change dogear"), kind = "group", group = "dogear" }
+    if self.more_group == "dogear" then return self:_dogearRows() end
     if self:getDocKind() == "paging" then
-        return self:_groupRows(self.more_group or "page")
+        -- PDF / CBZ: la lista principal del ⋮ solo tiene el bookmark; Page / Reflow / Visual se abren desde Aa
+        if self.more_group == nil then return { dogear_row } end
+        return self:_groupRows(self.more_group)
     end
     -- EPUB: dentro de View options / Style options se ven sus opciones
     local g = self.more_group
@@ -1658,7 +1728,238 @@ function ScrubberMenu:_moreRows()
     if #self:_rollingGroupRows("style") > 0 then
         rows[#rows + 1] = { id = "style_options", label = _("Style options"), kind = "group", group = "style" }
     end
+    rows[#rows + 1] = dogear_row
     return rows
+end
+
+-- ==========================================
+-- BOOKMARK (DOGEAR): diseño, tamaño y márgenes desde el ⋮, con vista previa en vivo.
+-- Mientras se está en este submenú la barra de arriba del scrubber se esconde y el bookmark se fuerza visible
+-- (aunque la página no esté marcada) para ver cada cambio sobre la página real.
+-- ==========================================
+function ScrubberMenu:_dogearRows()
+    local v = DogearManager.read()
+    return {
+        { id = "dg_design", label = _("Design"), kind = "pick", dogear = "design",
+          value_text = DogearManager.designName(v.icon) or _("Default") },
+        { id = "dg_size", label = _("Size"), kind = "step", dogear = "size",
+          value_text = string.format("%.1f\u{00D7}", v.scale) },
+        { id = "dg_top", label = _("Top margin"), kind = "step", dogear = "top", value_text = tostring(v.mt) },
+        { id = "dg_right", label = _("Right margin"), kind = "step", dogear = "right", value_text = tostring(v.mr) },
+        { id = "dg_reset", label = _("Reset"), kind = "action", dogear = "reset" },
+    }
+end
+
+-- ¿La vista actual es la del bookmark (la lista o el selector de una de sus opciones)?
+function ScrubberMenu:_isDogearView()
+    if self.active_tab == "more_list" and self.more_group == "dogear" then return true end
+    if self.active_tab == "opt_picker" and self.picker and self.picker.dogear then return true end
+    return false
+end
+
+-- Fuerza el bookmark visible mientras se edita; al salir vuelve a depender de si la página está marcada
+function ScrubberMenu:_dogearForceVisible(on)
+    local ui = self.ui
+    local dogear = ui and ui.view and ui.view.dogear
+    self._dogear_forced = on and true or false
+    if not dogear then return end
+    if on then
+        pcall(function() dogear:onSetDogearVisibility(true) end)
+    else
+        pcall(function()
+            local bm = ui.bookmark
+            if bm and bm.setDogearVisibility then
+                bm:setDogearVisibility(bm:getCurrentPageNumber())
+            end
+        end)
+        DogearManager.refreshTop(ui)
+    end
+end
+
+-- Entra / sale de la vista del bookmark: esconde o devuelve la barra de arriba y fuerza o suelta el bookmark
+function ScrubberMenu:_syncDogearView(s)
+    -- Un selector "en vivo" que quedó abierto al cambiar de pestaña: se descartan sus cambios
+    if self.picker and self.picker.revert and self.active_tab ~= "opt_picker" then
+        local spec = self.picker
+        self.picker = nil
+        self._pick = nil
+        pcall(spec.revert, self)
+    end
+    local want = self:_isDogearView()
+    if want == (self._dogear_forced == true) then return end
+    if s then s._peek_hide_top = want end
+    self:_dogearForceVisible(want)
+    -- Se repinta desde el lector hacia arriba: página (con el bookmark), scrubber (con o sin barra) y este menú
+    UIManager:setDirty(self.ui or "all", "partial")
+end
+
+function ScrubberMenu:_dogearStep(kind, dir)
+    local v = DogearManager.read()
+    if kind == "size" then
+        v.scale = DogearManager.clampScale(v.scale + dir * 0.1)
+    elseif kind == "top" then
+        v.mt = DogearManager.clampSteps(v.mt + dir, DogearManager.MIN_TOP_STEPS)
+    elseif kind == "right" then
+        v.mr = DogearManager.clampSteps(v.mr + dir)
+    else
+        return
+    end
+    DogearManager.apply(self.ui, v)
+end
+
+function ScrubberMenu:_dogearRowTap(row)
+    if row.dogear == "reset" then
+        -- Pide confirmación antes: restablecer borra diseño, tamaño y márgenes de golpe
+        local function doReset()
+            if self._closed then return end
+            DogearManager.reset(self.ui)
+            self:refreshMenu()
+        end
+        local title = _("Reset bookmark")
+        local message = _("Design, size and margins will go back to the original bookmark.")
+        local ok, Sheet = pcall(require, "ps_sheet")
+        if ok and Sheet and type(Sheet.confirm) == "function" then
+            Sheet.confirm{ title = title, message = message, confirm_text = _("Reset"), on_confirm = doReset }
+        else
+            UIManager:show(require("ps_dialogs").ConfirmBox:new{
+                text = message, ok_text = _("Reset"), ok_callback = doReset,
+            })
+        end
+        return
+    end
+    self:_openDogearPicker(row.dogear, row.label)
+end
+
+-- Selector propio de una opción del bookmark. Es "en vivo": cada cambio se ve enseguida en la página;
+-- Cancel (o la flecha de volver) lo deja como estaba y Apply lo conserva.
+function ScrubberMenu:_dogearPickerSpec(kind, label)
+    local v = DogearManager.read()
+    local orig = { icon = v.icon, scale = v.scale, mt = v.mt, mr = v.mr }
+    local spec = { name = "dogear_" .. kind, label = label, names = {}, dogear = kind, no_star = true }
+
+    spec.revert = function(menu)
+        DogearManager.apply(menu.ui, orig)
+        if kind == "design" then DogearManager.pruneCustom(orig.icon) end
+    end
+    -- Al confirmar (Apply) solo queda el SVG importado que se usa
+    spec.on_commit = function(menu)
+        if kind == "design" then DogearManager.pruneCustom(DogearManager.read().icon) end
+    end
+    spec.live = function(menu, val)
+        local nv = DogearManager.read()
+        if kind == "design" then
+            nv.icon = (val ~= "" and val) or nil
+        elseif kind == "size" then
+            nv.scale = DogearManager.clampScale(val)
+        elseif kind == "top" then
+            nv.mt = DogearManager.clampSteps(val, DogearManager.MIN_TOP_STEPS)
+        else
+            nv.mr = DogearManager.clampSteps(val)
+        end
+        DogearManager.apply(menu.ui, nv)
+    end
+
+    if kind == "design" then
+        spec.kind = "grid"
+        -- Default · íconos del plugin · SVG traídos con el "+" · y al final el "+" (abre el selector a pantalla completa)
+        spec.build_items = function(menu, current)
+            local items = { { value = "", label = _("Default"), long = _("Default (KOReader)"), icon = "dogear.alpha" } }
+            local found = (current == nil or current == "")
+            for _i, d in ipairs(DogearManager.listDesigns()) do
+                items[#items + 1] = { value = d.path, label = d.name, file = DogearManager.previewPath(d.path) }
+                if d.path == current then found = true end
+            end
+            -- Un diseño que quedó guardado desde otro lugar (por ejemplo el que usaba el otro plugin) también se muestra
+            if not found then
+                items[#items + 1] = { value = current, label = DogearManager.designName(current),
+                    file = DogearManager.previewPath(current) }
+            end
+            items[#items + 1] = { value = "__add__", label = "+", long = _("Choose an SVG"), plugin_icon = "plus.svg",
+                action = function(m) m:_dogearAddSvg() end }
+            local n = #items
+            return items, (n <= 5) and n or ((n <= 10) and 5 or 6)
+        end
+        spec.items, spec.cols = spec.build_items(self, v.icon)
+        spec.original = v.icon or ""
+        spec.pending = v.icon or ""
+        spec.default_orig = ""
+        spec.help = _("Bookmark look. Tap + to add your own SVG.")
+        return spec
+    end
+
+    spec.kind = "numeric"
+    if kind == "size" then
+        spec.lo, spec.hi, spec.step, spec.hold_step = DogearManager.SCALE_MIN, DogearManager.SCALE_MAX, 0.1, 0.5
+        spec.unit = "\u{00D7}"
+        spec.fmt = function(x) return string.format("%.1f", x) end
+        spec.chips = { 0.5, 1, 1.5, 2, 3, 4 }
+        spec.original, spec.pending, spec.default_orig = v.scale, v.scale, 1
+        spec.help = _("Bookmark size. 1.0 is the original.")
+    else
+        spec.lo = (kind == "top") and DogearManager.MIN_TOP_STEPS or 0
+        spec.hi, spec.step, spec.hold_step = DogearManager.MAX_STEPS, 1, 5
+        spec.unit = ""
+        spec.fmt = function(x) return string.format("%d", math.floor(x + 0.5)) end
+        spec.chips = (kind == "top") and { -3, 0, 5, 10, 15, 20 } or { 0, 5, 10, 15, 20 }
+        local cur = (kind == "top") and v.mt or v.mr
+        spec.original, spec.pending, spec.default_orig = cur, cur, 0
+        spec.help = (kind == "top") and _("Distance from the top edge. Negative values move it up.")
+            or _("Distance from the right edge.")
+    end
+    return spec
+end
+
+-- El "+" de la grilla de diseños: selector de SVG a pantalla completa (el de KiKome). El archivo elegido se
+-- trae a la carpeta del plugin, se aplica enseguida y queda elegido en la grilla.
+function ScrubberMenu:_dogearAddSvg()
+    local spec = self.picker
+    if not (spec and spec.dogear == "design") then return end
+    local SvgPicker = require("svg_picker")
+    local lfs = require("libs/libkoreader-lfs")
+
+    local current = spec.pending
+    if type(current) ~= "string" or current == "" or lfs.attributes(current, "mode") ~= "file" then current = nil end
+    local start = G_reader_settings and G_reader_settings:readSetting("page_scrubber_icons_last_dir") or nil
+    if type(start) ~= "string" or lfs.attributes(start, "mode") ~= "directory" then start = nil end
+
+    SvgPicker.show{
+        title = _("Choose a bookmark icon"),
+        action_label = _("Use icon"),
+        current = current,
+        start_dir = start,
+        extensions = { "svg" },
+        on_finish = function(path)
+            if self._closed or self.picker ~= spec then return end
+            if type(path) ~= "string" or path == "" then
+                self:refreshMenu()
+                return
+            end
+            local folder = path:match("^(.*)[/\\][^/\\]+$")
+            if folder and folder ~= "" and G_reader_settings then
+                G_reader_settings:saveSetting("page_scrubber_icons_last_dir", folder)
+            end
+            local dest, err = DogearManager.importCustom(path)
+            if not dest then
+                UIManager:show(require("ps_dialogs").Notification:new{
+                    text = _("Could not use that icon: ") .. tostring(err),
+                })
+                self:refreshMenu()
+                return
+            end
+            spec.items, spec.cols = spec.build_items(self, dest)
+            self:_pickerSetPending(dest)   -- se aplica en vivo
+            self:refreshMenu()
+        end,
+    }
+end
+
+function ScrubberMenu:_openDogearPicker(kind, label)
+    local spec = self:_dogearPickerSpec(kind, label)
+    spec.back = "more_list"
+    self.picker = spec
+    self._pick_drag = false
+    self.active_tab = "opt_picker"
+    self:refreshMenu()
 end
 
 -- Páginas de la vista More: hasta 6 filas entran juntas; si hay más, se pagina de a 5 con los puntitos abajo
@@ -1704,7 +2005,9 @@ function ScrubberMenu:_rollingGroupRows(group)
 end
 
 function ScrubberMenu:_moreStep(row, dir)
-    if row.id == "margin_tb" then
+    if row.dogear then
+        self:_dogearStep(row.dogear, dir)
+    elseif row.id == "margin_tb" then
         self:_stepMarginTB(dir)
     else
         self:_stepOption(row.name, dir)
@@ -1990,7 +2293,7 @@ function ScrubberMenu:_typoBack()
         self:_pickerClose()
         return
     end
-    if t == "more_list" and self:getDocKind() == "rolling" and self.more_group then
+    if t == "more_list" and self.more_group and (self:getDocKind() == "rolling" or self.more_group == "dogear") then
         self.more_group = nil
         self.more_page = 1
     else
@@ -2027,6 +2330,7 @@ end
 -- Suelta el modo peek del scrubber (libera el buffer de trabajo) y lo repinta completo
 function ScrubberMenu:_releasePeek()
     local s = self.scrubber_ui
+    if s then s._peek_hide_top = false end
     if not (s and s._typo_peek) then return end
     s._typo_peek = false
     if s._peek_bb then
@@ -2110,7 +2414,10 @@ end
 
 function ScrubberMenu:_syncPeek()
     local s = self.scrubber_ui
-    if not s or s._closing or self._closed then return end
+    if self._closed then return end
+    -- El bookmark funciona también sin scrubber (menú abierto directo sobre el libro)
+    self:_syncDogearView((s and not s._closing) and s or nil)
+    if not s or s._closing then return end
     if self:_isAaTab() then
         if not s._typo_peek then
             s._typo_peek = true
@@ -2591,21 +2898,47 @@ function ScrubberMenu:getActionIcon(act)
     return "package.svg"
 end
 
--- Cierra el menú (y el scrubber) y abre el buscador de texto del libro de KOReader
--- (el mismo de Menú > Búsqueda > "Book text search"), para encontrar una palabra o nombre puntual.
+-- Cierra el menú (y el scrubber) y abre el buscador de texto del libro de KOReader (el mismo de
+-- Menú > Búsqueda > "Book text search"), para encontrar una palabra o nombre puntual. KOReader hace la
+-- búsqueda; ps_search_results.lua le cambia la cara (la caja donde se escribe y la lista de resultados con
+-- el capítulo) y, si algo falla, deja la de KOReader.
 function ScrubberMenu:openBookSearch()
     local ui = self.ui or (self.scrubber_ui and self.scrubber_ui.ui)
+
+    -- La búsqueda siempre parte de la página de origen (donde estabas al abrir el scrubber), no de la página que
+    -- el lector tenga por detrás: marcar un bookmark en otra página del grid lleva el libro a esa página y
+    -- al cerrar sin más quedaba ahí (cerrar "sin moverse" deja el libro donde esté).
+    local scrubber = self.scrubber_ui
+    local origin = scrubber and tonumber(scrubber._origin_page)
+    if ui and origin then
+        scrubber._pending_goto = nil   -- ningún salto pendiente a otra página
+        local cur
+        pcall(function() cur = ui:getCurrentPage() end)
+        if cur ~= origin then
+            pcall(function()
+                if ui.view and ui.view.state then ui.view.state.page = -1 end   -- (resincroniza crengine, como al marcar)
+                ui:handleEvent(Event:new("GotoPage", origin))
+            end)
+        end
+    end
+
     self:closeEntireWidget(true)
     if not ui then return end
-    local opened = false
+    UIManager:setDirty("all", "full")
+
     local search = ui.search
+    local ok_mod, Results = pcall(require, "ps_search_results")
+    if ok_mod and type(Results) == "table" and search and Results.enabled() then
+        pcall(Results.install, search)   -- (Settings > Reading Pop-Ups > Search)
+    end
+
+    local opened = false
     if search and type(search.onShowFulltextSearchInput) == "function" then
         opened = pcall(function() search:onShowFulltextSearchInput() end)
     end
     if not opened then
         pcall(function() ui:handleEvent(Event:new("ShowFulltextSearchInput")) end)
     end
-    UIManager:setDirty("all", "full")
 end
 
 function ScrubberMenu:executeQuickAction(action_id)
@@ -3098,6 +3431,8 @@ function ScrubberMenu:_pickerSetPending(v, fast)
     if not spec then return end
     if valuesEqual(spec.pending, v) then return end
     spec.pending = deepCopy(v)
+    -- Selector "en vivo" (bookmark): el cambio se aplica enseguida; al arrastrar un riel se aplica al soltar
+    if spec.live and not fast then spec.live(self, spec.pending) end
     local region = self._pick and self._pick.region or expandRect(self.popup_rect, scale(8))
     UIManager:setDirty(self, fast and "fast" or "ui", region)
 end
@@ -3154,6 +3489,8 @@ end
 function ScrubberMenu:_endPickDrag()
     if not self._pick_drag then return false end
     self._pick_drag = false
+    local spec = self.picker
+    if spec and spec.live and spec.pending ~= nil then spec.live(self, spec.pending) end
     local region = self._pick and self._pick.region or expandRect(self.popup_rect, scale(8))
     UIManager:setDirty(self, "ui", region)
     return true
@@ -3238,6 +3575,8 @@ end
 -- Vuelve a la vista anterior sin aplicar nada
 function ScrubberMenu:_pickerClose()
     local spec = self.picker
+    -- Selector "en vivo": al cancelar el bookmark vuelve a como estaba
+    if spec and spec.revert then pcall(spec.revert, self) end
     self.picker = nil
     self._pick = nil
     self._pick_drag = false
@@ -3296,6 +3635,7 @@ end
 
 -- Aplica el valor elegido al libro (una sola vez)
 function ScrubberMenu:_applyPickerValue(spec, v)
+    if spec.live then spec.live(self, v); return end
     local ui = self.ui
     local name = spec.name
     local rolling = self:getDocKind() == "rolling"
@@ -3332,6 +3672,7 @@ function ScrubberMenu:_pickerCommit()
     if not valuesEqual(spec.pending, spec.original) then
         self:_applyPickerValue(spec, spec.pending)
     end
+    if spec.on_commit then pcall(spec.on_commit, self) end
     self.active_tab = back
     if not self._closed then self:refreshMenu() end
 end
@@ -3468,6 +3809,10 @@ function ScrubberMenu:_pickerTap(pos)
     else
         for _i, t in ipairs(h.tiles) do
             if pos:intersectWith(t.dimen) then
+                if t.action then
+                    t.action(self)
+                    return
+                end
                 if spec.kind == "list" and t.index then
                     self:_flashStepBtn("pick_tile_" .. t.index, t.dimen, function()
                         self:_pickerSetPending(t.value)
@@ -3510,7 +3855,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
 
     -- Íconos a la derecha del encabezado del contenido: ⋮ (modo) y estrella (predeterminado)
     local help_top = content_top + scale(6)
-    local star_icon = self:_pickerDefaultIsSet(spec) and self.icon_star_on or self.icon_star
+    local star_icon = (not spec.no_star) and (self:_pickerDefaultIsSet(spec) and self.icon_star_on or self.icon_star) or nil
     local mode_icon = spec.presets and self.icon_more_sm or nil
     local right_x = x0 + w
     local right_icons_w = 0
@@ -3861,7 +4206,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
 
     else -- grilla con íconos (dirección, zoom, alineación, rotación)
         local n = #spec.items
-        local cols = (n <= 5) and n or 4
+        local cols = spec.cols or ((n <= 5) and n or 4)
         local rows = math.ceil(n / cols)
         local gap = scale(4)
         -- ¿Los casilleros tienen ícono? Entonces el título del elegido va abajo. Si el texto ya está adentro
@@ -3869,7 +4214,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
         local has_icons = false
         if ok_iw and IconWidget then
             for _i, it in ipairs(spec.items) do
-                if it.icon then has_icons = true; break end
+                if it.icon or it.file or it.plugin_icon then has_icons = true; break end
             end
         end
         -- Título del elegido: se mide su alto real (antes era un número fijo y el pie lo tapaba)
@@ -3911,6 +4256,27 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
                     iw:free()
                 end)
             end
+            if not shown_icon and it.file and icon_sz > scale(10) then
+                -- Ícono desde un archivo (diseños de bookmark)
+                shown_icon = pcall(function()
+                    local ImageWidget = require("ui/widget/imagewidget")
+                    local iw = ImageWidget:new{
+                        file = it.file, width = icon_sz, height = icon_sz, alpha = true,
+                        fgcolor = Blitbuffer.COLOR_BLACK, original_in_nightmode = false, file_do_cache = false,
+                    }
+                    iw:paintTo(bb, tx + math.floor((tile_w - icon_sz) / 2), ty + math.floor((tile_h - icon_sz) / 2))
+                    iw:free()
+                end)
+            end
+            if not shown_icon and it.plugin_icon and icon_sz > scale(10) then
+                -- Ícono del propio plugin (el "+" de la grilla de diseños)
+                shown_icon = pcall(function()
+                    local iw = loadSvg(it.plugin_icon, icon_sz, icon_sz)
+                    if not iw then error("icon not found") end
+                    iw:paintTo(bb, tx + math.floor((tile_w - icon_sz) / 2), ty + math.floor((tile_h - icon_sz) / 2))
+                    iw:free()
+                end)
+            end
             if not shown_icon then
                 -- Sin ícono: el texto va adentro del casillero
                 local tw = fitTextWidget(it.label, 11, 7, tile_w - scale(4), sel, BLACK)
@@ -3919,7 +4285,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
                 tw:free()
             end
             hit.tiles[#hit.tiles + 1] = {
-                dimen = Geom:new{ x = tx, y = ty, w = tile_w, h = tile_h }, value = it.value,
+                dimen = Geom:new{ x = tx, y = ty, w = tile_w, h = tile_h }, value = it.value, action = it.action,
             }
         end
         -- Título de la opción elegida, debajo de la grilla (solo cuando los casilleros son íconos)
@@ -4449,14 +4815,13 @@ function ScrubberMenu:paintTo(bb, x, y)
 
         local opt_h = scale(34)
         local opt_y = r4_y + math.floor((row_h - opt_h) / 2)
-        local btn_sz = scale(32)
-        local btn_gap = scale(2)
+        local btn_sz = opt_h   -- círculo: mismo alto que la píldora segmentada
+        local btn_gap = scale(8)
         local pill_gap = scale(10)
-        -- EPUB: More (⋮) queda en el extremo derecho y Rotar a su izquierda.
-        -- PDF / CBZ: no hay More, así que Rotar ocupa el extremo derecho.
+        -- More (⋮) queda en el extremo derecho y Rotar a su izquierda (en EPUB y en PDF / CBZ)
         local edge_x = row_x + row_w - btn_sz
         local more_x = edge_x
-        local rot_x = is_paging and edge_x or (edge_x - btn_gap - btn_sz)
+        local rot_x = edge_x - btn_gap - btn_sz
 
         local seg_icons, selected, seg_n
         if self:getDocKind() == "paging" then
@@ -4493,34 +4858,25 @@ function ScrubberMenu:paintTo(bb, x, y)
             self.btn_seg_dimens[i] = Geom:new{ x = sx, y = r4_y, w = sw_i, h = row_h }
         end
 
-        -- Botón More (⋮) y botón de rotar: el ícono se invierte un instante al tocarlo
+        -- Botón More (⋮) y botón de rotar: círculo de relleno gris (como los − / +); al tocarlo se vuelve negro
+        -- con el ícono en blanco. El ícono es más chico que el círculo para que la inversión no se salga de él.
         local function paintSideBtn(icon, bx, pressed_key)
+            local pressed = self._pressed_btn == pressed_key
+            paintPill(bb, bx, opt_y, btn_sz, opt_h, pressed)
             if not icon then return end
             local isz = icon:getSize()
             local ix = bx + math.floor((btn_sz - isz.w) / 2)
-            local iy = r4_y + math.floor((row_h - isz.h) / 2)
-            if self._pressed_btn == pressed_key then
-                local box = scale(38)
-                local bxx = bx + math.floor((btn_sz - box) / 2)
-                paintRoundRect(bb, bxx, r4_y + math.floor((row_h - box) / 2), box, box, scale(8), Blitbuffer.COLOR_BLACK)
-                paintIconOn(bb, icon, ix, iy, true)
-            else
-                icon:paintTo(bb, ix, iy)
-            end
+            local iy = opt_y + math.floor((opt_h - isz.h) / 2)
+            paintIconOn(bb, icon, ix, iy, pressed)
         end
-        if not is_paging then paintSideBtn(self.icon_more, more_x, "more") end
+        paintSideBtn(self.icon_more, more_x, "more")
         paintSideBtn(self.icon_rotate, rot_x, "rotate")
 
         local right_edge = r.x + r.w - border
         local rot_zone_x = rot_x - math.floor(pill_gap / 2)
-        if is_paging then
-            self.btn_rotate_dimen = Geom:new{ x = rot_zone_x, y = r4_y, w = right_edge - rot_zone_x, h = row_h }
-            self.btn_more_dimen = nil
-        else
-            local more_zone_x = more_x - math.floor(btn_gap / 2)
-            self.btn_rotate_dimen = Geom:new{ x = rot_zone_x, y = r4_y, w = more_zone_x - rot_zone_x, h = row_h }
-            self.btn_more_dimen = Geom:new{ x = more_zone_x, y = r4_y, w = right_edge - more_zone_x, h = row_h }
-        end
+        local more_zone_x = more_x - math.floor(btn_gap / 2)
+        self.btn_rotate_dimen = Geom:new{ x = rot_zone_x, y = r4_y, w = more_zone_x - rot_zone_x, h = row_h }
+        self.btn_more_dimen = Geom:new{ x = more_zone_x, y = r4_y, w = right_edge - more_zone_x, h = row_h }
 
         -- Zonas para mantener apretado (poner / sacar valor por defecto)
         local full_x, full_w = r.x + border, inner_w
@@ -4747,7 +5103,7 @@ function ScrubberMenu:paintTo(bb, x, y)
                 local lbl_x = minus_x + step_w + scale(8)
                 local val_right = plus_x - scale(8)
 
-                local val_txt = value ~= nil and self:_optValueText(row.name, value) or "-"
+                local val_txt = row.value_text or (value ~= nil and self:_optValueText(row.name, value) or "-")
                 local tw_v = TextWidget:new{
                     text = val_txt,
                     face = val_face,
@@ -4794,7 +5150,8 @@ function ScrubberMenu:paintTo(bb, x, y)
                 hit.ctl = Geom:new{ x = r.x + border, y = ry, w = inner_w, h = rh }
                 ctl_left = painted and chev_x or right
                 local row_icon = (row.id == "view_options" and self.icon_expand)
-                    or (row.id == "style_options" and self.icon_droplet2) or nil
+                    or (row.id == "style_options" and self.icon_droplet2)
+                    or (row.id == "dogear" and self.icon_dogear) or nil
                 if row_icon then
                     local isz = row_icon:getSize()
                     local drawn = pcall(function()
@@ -4804,7 +5161,7 @@ function ScrubberMenu:paintTo(bb, x, y)
                 end
             elseif row.kind == "pick" then
                 -- PDF / CBZ: valor actual + flechita; tocar abre el selector (no se cambia nada hasta confirmar)
-                local val_txt = value ~= nil and self:_optValueText(row.name, value) or "-"
+                local val_txt = row.value_text or (value ~= nil and self:_optValueText(row.name, value) or "-")
                 local chev_sz = scale(14)
                 local chev_x = right - chev_sz
                 local painted = false
@@ -4827,6 +5184,10 @@ function ScrubberMenu:paintTo(bb, x, y)
                 tw_v:free()
                 hit.ctl = Geom:new{ x = r.x + border, y = ry, w = inner_w, h = rh }
                 ctl_left = val_x
+            elseif row.kind == "action" then
+                -- Acción directa (ej. Reset del bookmark): solo el nombre
+                hit.ctl = Geom:new{ x = r.x + border, y = ry, w = inner_w, h = rh }
+                ctl_left = right
             elseif row.kind == "cycle" then
                 local val_txt = value ~= nil and self:_optValueText(row.name, value) or "-"
                 local tw_v = TextWidget:new{
@@ -5314,6 +5675,12 @@ function ScrubberMenu:onTap(arg1, arg2)
                 self:_flashStepBtn("more_inc_" .. row.id, hit.inc, function() self:_moreStep(row, 1) end)
                 return true
             end
+            -- Filas del bookmark: el nombre / valor abre su selector (o ejecuta la acción)
+            if row.dogear and ((hit.mid and ges.pos:intersectWith(hit.mid))
+                    or (hit.ctl and ges.pos:intersectWith(hit.ctl))) then
+                self:_dogearRowTap(row)
+                return true
+            end
             local mirror = (row.id == "margin_tb") and "b_page_margin" or nil
             if hit.mid and ges.pos:intersectWith(hit.mid) then
                 self:_openPicker(row.name, row.label, "more_list", row.names, mirror)
@@ -5420,6 +5787,9 @@ end
 function ScrubberMenu:onCloseWidget()
     self._closed = true
     if self._fl_dirty then saveLightNow() end
+    -- Bookmark: un selector sin confirmar se descarta y el bookmark vuelve a mostrarse solo en páginas marcadas
+    if self.picker and self.picker.revert then pcall(self.picker.revert, self) end
+    if self._dogear_forced then self:_dogearForceVisible(false) end
     local typo_changed = self._typo_changed
     self:applyPendingTypography()
 
@@ -5429,7 +5799,7 @@ function ScrubberMenu:onCloseWidget()
         self.tw_check,
         self.icon_search, self.icon_rotate,
         self.icon_col_one, self.icon_col_two, self.icon_view_page, self.icon_view_cont,
-        self.icon_more, self.icon_pin,
+        self.icon_more, self.icon_pin, self.icon_dogear,
         self.icon_chev_left, self.icon_star, self.icon_star_on,
     }
     for _, w in ipairs(to_free) do

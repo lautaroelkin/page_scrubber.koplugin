@@ -18,14 +18,8 @@ local SRS             = require("srs")
 
 local Screen = Device.screen
 
--- Offset de Ajustes > Appearance > Text size (mismo criterio que scrubber_ui.lua)
+-- (Ya no hay un ajuste de tamaño de texto: es automático; para agrandar o achicar, UI Scale (%))
 local function textOffset()
-    local ts = G_reader_settings and G_reader_settings:readSetting("page_scrubber_text_size")
-    if ts == "small" then return -2
-    elseif ts == "large" then
-        local is_eink = (Device.isKindle and Device:isKindle()) or (Device.isKobo and Device:isKobo()) or (Device.isEink and Device:isEink())
-        return is_eink and 4 or 2
-    end
     return 0
 end
 

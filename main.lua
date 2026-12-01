@@ -111,6 +111,12 @@ function PageScrubberPlugin:init()
     -- Bridge eliminado: las recargas destructivas de documento ya no son necesarias
 end
 
+-- Bookmark (dogear) personalizado: solo se parchea si el usuario ya cambió algo desde el Quick Menu
+function PageScrubberPlugin:onReaderReady()
+    local ok, DogearManager = pcall(require, "dogear_manager")
+    if ok and DogearManager then pcall(DogearManager.onReaderReady, self.ui) end
+end
+
 function ReaderUI:onPageScrubberLaunch(mode, tab, page)
     local ui = self
     if not ui.document then return end

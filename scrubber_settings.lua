@@ -131,14 +131,8 @@ end
 
 local _ = require("ps_i18n").gettext   -- cargador único de traducciones (ver ps_i18n.lua)
 
+-- (Ya no hay un ajuste de tamaño de texto: es automático; para agrandar o achicar, UI Scale (%))
 local function getTextOffset()
-    if not G_reader_settings then return 0 end
-    local size = G_reader_settings:readSetting("page_scrubber_text_size")
-    if size == "small" then return -2
-    elseif size == "large" then
-        local is_eink = (Device.isKindle and Device:isKindle()) or (Device.isKobo and Device:isKobo()) or (Device.isEink and Device:isEink())
-        return is_eink and 4 or 2
-    end
     return 0
 end
 
@@ -437,13 +431,201 @@ function ScrubberSettings:init()
         self.ges_events = {
             Tap   = { GestureRange:new{ ges = "tap",   range = self.dimen } },
             Hold  = { GestureRange:new{ ges = "hold",  range = self.dimen } },
+            HoldPan = { GestureRange:new{ ges = "hold_pan", range = self.dimen } },
+            HoldRelease = { GestureRange:new{ ges = "hold_release", range = self.dimen } },
             Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } },
         }
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Arrastrar filas para ordenarlas
+--
+-- Mantené apretada una fila de una lista con orden (Scrubber Actions, Favorite Fonts,
+-- los botones del Quick Menu) y arrastrala: al pasar el dedo por las otras filas, la
+-- tuya ocupa su lugar y al soltar queda ahí. En una lista con páginas (Favorite Fonts), si
+-- la fila se queda un momento en la primera o última fila, la página cambia y sigue.
+-- ---------------------------------------------------------------------------
+
+local function isOrderableRow(it)
+    return type(it) == "table" and (it.kind == "orderable_toggle" or it.kind == "orderable_action")
+end
+
+-- ¿La fila que se está arrastrando es esta?
+function ScrubberSettings:rowIsDragged(it)
+    local d = self._drag
+    if not (d and isOrderableRow(it) and it.kind == d.kind) then return false end
+    if it.kind == "orderable_toggle" then return it.item_key == d.key end
+    return it.action_idx == d.idx
+end
+
+-- Un lugar antes (dir -1) o después (dir 1). Devuelve true si la fila se movió.
+function ScrubberSettings:moveOrderableRow(it, dir)
+    if it.kind == "orderable_toggle" then
+        local can
+        if dir < 0 then can = (it.can_up ~= nil) and it.can_up or (it.order_idx > 1)
+        else can = (it.can_down ~= nil) and it.can_down or (it.order_idx < it.total_items) end
+        if not can then return false end
+        self:moveOrderableItem(it.order_setting, it.default_order, it.item_key, dir)
+        return true
+    end
+    local can = (dir < 0) and it.can_up or it.can_down
+    if not can then return false end
+    local key = (self.current_view == "favorite_fonts") and "page_scrubber_favorite_fonts" or "page_scrubber_quick_actions"
+    local acts = self:readSetting(key, {})
+    local idx = it.action_idx
+    local to = idx + dir
+    if acts[idx] and acts[to] then
+        acts[idx], acts[to] = acts[to], acts[idx]
+        self:saveSetting(key, acts)
+        return true
+    end
+    return false
+end
+
+-- Vuelve a dibujar las filas (el tamaño de la ventana no cambia durante el arrastre)
+function ScrubberSettings:redrawRows()
+    self:updateLayout()
+    UIManager:setDirty(self, "ui", self.popup_rect)
+end
+
+-- El hold: levanta la fila que está bajo el dedo
+function ScrubberSettings:dragStart(ges)
+    if self._drag then return end
+    if not (ges and ges.pos and self.row_dimens) then return end
+    for _i, rdef in ipairs(self.row_dimens) do
+        local it = rdef.item
+        if isOrderableRow(it) and not it.disabled and ges.pos:intersectWith(rdef.dimen) then
+            if not (it.can_up or it.can_down) then return end
+            self._drag = { kind = it.kind, key = it.item_key, idx = it.action_idx }
+            self:redrawRows()
+            return
+        end
+    end
+end
+
+-- Cuánto tiene que quedarse la fila en la primera / última fila de una página para que cambie.
+local DRAG_EDGE_DELAY = 0.7
+
+-- Espera (o deja de esperar) en un borde: dir -1 es la primera fila de una página que tiene
+-- otra antes, 1 la última de una que tiene otra después, 0 ninguna. Si la fila se queda ahí
+-- DRAG_EDGE_DELAY, la página cambia (solo listas con paginador, como Favorite Fonts).
+function ScrubberSettings:dragWatchEdge(dir)
+    local d = self._drag
+    if not d or d.edge == dir then return end
+    if d.timer then
+        UIManager:unschedule(d.timer)
+        d.timer = nil
+    end
+    d.edge = dir
+    if dir == 0 then return end
+    local tick
+    tick = function()
+        if self._closed or self._drag ~= d or d.timer ~= tick then return end
+        d.timer = nil
+        d.edge = nil   -- después del cambio, si sigue en un borde, vuelve a esperar
+        self:dragTurnPage(dir)
+    end
+    d.timer = tick
+    UIManager:scheduleIn(DRAG_EDGE_DELAY, tick)
+end
+
+-- La fila pasa a la página vecina (un lugar antes / después en la lista) y luego va a la
+-- fila que tiene el dedo debajo, en esa página.
+function ScrubberSettings:dragTurnPage(dir)
+    local d, pg = self._drag, self._pager
+    if not (d and pg and d.kind == "orderable_action") then return end
+    local target_page = pg.idx + dir
+    if target_page < 1 or target_page > pg.n then return end
+    local key = (self.current_view == "favorite_fonts") and "page_scrubber_favorite_fonts" or "page_scrubber_quick_actions"
+    local acts = self:readSetting(key, {})
+    local from, to = d.idx, d.idx + dir
+    if not (acts[from] and acts[to]) then return end
+    acts[from], acts[to] = acts[to], acts[from]
+    self:saveSetting(key, acts)
+    d.idx = to
+    d.moved = true
+    self[pg.key] = target_page
+    self:redrawRows()
+    if d.last_pos then self:dragMove({ pos = d.last_pos }) end
+end
+
+-- El dedo se mueve: la fila va al lugar que tiene debajo
+function ScrubberSettings:dragMove(ges)
+    local d = self._drag
+    if not (d and ges and ges.pos and self.row_dimens) then return end
+    d.last_pos = ges.pos
+    local cur, target, first, last
+    for _i, rdef in ipairs(self.row_dimens) do
+        local it = rdef.item
+        if isOrderableRow(it) and it.kind == d.kind then
+            if self:rowIsDragged(it) then cur = it end
+            if ges.pos.y >= rdef.dimen.y then target = it end
+            first = first or it
+            last = it
+        end
+    end
+    target = target or first
+    if not (cur and target) then return end
+    if d.kind == "orderable_action" then
+        local from, to = cur.action_idx, target.action_idx
+        if from ~= to then
+            local key = (self.current_view == "favorite_fonts") and "page_scrubber_favorite_fonts" or "page_scrubber_quick_actions"
+            local acts = self:readSetting(key, {})
+            if not (acts[from] and acts[to]) then return end
+            local moved = table.remove(acts, from)
+            table.insert(acts, to, moved)
+            self:saveSetting(key, acts)
+            d.idx = to
+            d.moved = true
+            self:redrawRows()
+        end
+        -- En la primera / última fila de una página con vecina: si se queda ahí, la página cambia
+        local pg = self._pager
+        local edge = 0
+        if pg then
+            if target == first and pg.idx > 1 then edge = -1
+            elseif target == last and pg.idx < pg.n then edge = 1 end
+        end
+        self:dragWatchEdge(edge)
+    else
+        local steps = target.order_idx - cur.order_idx
+        if steps == 0 then return end
+        local dir = (steps > 0) and 1 or -1
+        for _n = 1, math.abs(steps) do
+            self:moveOrderableItem(cur.order_setting, cur.default_order, cur.item_key, dir)
+        end
+        d.moved = true
+        self:redrawRows()
+    end
+end
+
+-- El dedo se levanta: la fila queda donde está
+function ScrubberSettings:dragEnd()
+    local d = self._drag
+    if not d then return end
+    if d.timer then
+        UIManager:unschedule(d.timer)
+        d.timer = nil
+    end
+    self._drag = nil
+    if d.moved then self:refreshView() else self:redrawRows() end
+end
+
 -- Absorbe cualquier gesto residual para que no despierte acciones en el scrubber de fondo
-function ScrubberSettings:onHold() return true end
+function ScrubberSettings:onHold(arg1, arg2)
+    if self._flash_busy then return true end
+    self:dragStart(arg2 or arg1)
+    return true
+end
+function ScrubberSettings:onHoldPan(arg1, arg2)
+    self:dragMove(arg2 or arg1)
+    return true
+end
+function ScrubberSettings:onHoldRelease()
+    self:dragEnd()
+    return true
+end
 function ScrubberSettings:onSwipe(arg1, arg2)
     if self._flash_busy then return true end
     local ges = arg2 or arg1
@@ -824,7 +1006,16 @@ function ScrubberSettings:getPageDefinition(page_id)
             },
         }
         local total_fonts = #fonts
-        for idx, fname in ipairs(fonts) do
+        -- Sin límite de fuentes: de a PER_PAGE por página, con el mismo paginador que
+        -- Custom icons (puntitos). action_idx es el lugar en la lista completa, no en la página.
+        local PER_PAGE = 8
+        local total_pages = math.max(1, math.ceil(total_fonts / PER_PAGE))
+        local page = math.max(1, math.min(self._fonts_page or 1, total_pages))
+        self._fonts_page = page
+        local start_i = (page - 1) * PER_PAGE + 1
+        local end_i = math.min(start_i + PER_PAGE - 1, total_fonts)
+        for idx = start_i, end_i do
+            local fname = fonts[idx]
             local curr_idx = idx
             local curr_fname = fname
             table.insert(items, {
@@ -842,9 +1033,15 @@ function ScrubberSettings:getPageDefinition(page_id)
                 end,
             })
         end
+        -- min_rows mantiene la altura fija para que el paginador no se mueva entre páginas
+        local pager = nil
+        if total_pages > 1 then
+            pager = { key = "_fonts_page", idx = page, n = total_pages, min_rows = 1 + PER_PAGE }
+        end
         return {
             title = _("Favorite Fonts"),
             items = items,
+            pager = pager,
         }
 
     elseif page_id == "layout" then
@@ -981,7 +1178,6 @@ function ScrubberSettings:getPageDefinition(page_id)
                     end 
                 },
                 { text = _("UI Scale (%)"), icon = "search.svg", kind = "action", value = tostring(math.floor(self:readSetting("page_scrubber_ui_scale", 1.0) * 100 + 0.5)) .. "%", action = function() self:openScaleDialog() end },
-                { text = _("Text size"), icon = "pencil-ruler.svg", kind = "submenu", target = "text_size", value = self:sizeLabel("page_scrubber_text_size", "medium") },
                 { text = _("Choose wallpaper"), icon = "image-plus.svg", kind = "submenu", target = "choose_wallpaper", value = self:wallpaperLabel() },
                 { text = _("Custom icons"), icon = "droplet2.svg", kind = "submenu", target = "custom_icons" },
                 { text = _("Rounded style"), icon = "view-page.svg", kind = "submenu", target = "rounded_style" },
@@ -1097,6 +1293,15 @@ function ScrubberSettings:getPageDefinition(page_id)
                     value = notes_on and _("On") or _("Off"),
                 },
                 {
+                    -- La caja y la lista de resultados del buscador de texto, con el diseño del plugin
+                    -- (ps_search_prompt.lua / ps_search_results.lua). Apagado: la búsqueda de KOReader tal cual.
+                    text = _("Search"),
+                    icon = "search.svg",
+                    kind = "toggle",
+                    setting = "page_scrubber_custom_search",
+                    default = true,
+                },
+                {
                     section = _("Swipe up"),
                     text = _("Swipe up to"),
                     value = self:swipeUpLabel(),
@@ -1206,13 +1411,6 @@ function ScrubberSettings:getPageDefinition(page_id)
                     setting = "page_scrubber_notes_menu",
                     read_func = function() return self:notesMenuValue("page_scrubber_notes_menu") end,
                     on_change = function(new_val) self:saveSetting("page_scrubber_notes_menu", new_val) end,
-                },
-                {
-                    text = _("KiKome keyboard"),
-                    icon = "keyboard.svg",
-                    kind = "toggle",
-                    setting = "page_scrubber_kikome_keyboard",
-                    default = true,
                 },
             }
         }
@@ -1415,18 +1613,6 @@ function ScrubberSettings:getPageDefinition(page_id)
             }
         }
 
-    elseif page_id == "text_size" then
-        local cur = self:readSetting("page_scrubber_text_size", "medium")
-        return {
-            title = _("Text size"),
-            items = {
-                { text = _("Small"), icon = nil, kind = "radio", setting = "page_scrubber_text_size", val = "small", checked = (cur == "small") },
-                { text = _("Medium"), icon = nil, kind = "radio", setting = "page_scrubber_text_size", val = "medium", checked = (cur == "medium") },
-                { text = _("Large"), icon = nil, kind = "radio", setting = "page_scrubber_text_size", val = "large", checked = (cur == "large") },
-                { text = _("Automatic"), icon = nil, kind = "radio", setting = "page_scrubber_text_size", val = "automatic", checked = (cur == "automatic") },
-            }
-        }
-
     elseif page_id == "choose_wallpaper" then
         local ScrubberWallpaper = require("scrubber_wallpaper")
         local cur = self:readSetting("page_scrubber_wallpaper", "none")
@@ -1614,7 +1800,7 @@ end
 
 function ScrubberSettings:calculateGlobalCardWidth()
     local sw = Screen:getWidth()
-    local pages = { "main", "layout", "appearance", "quick_menu", "quick_menu_start_tab", "favorite_fonts", "choose_wallpaper", "title_bg", "rounded_style", "popups", "swipe_up", "dict_buttons", "dict_text_size", "sel_buttons", "sel_pos", "sel_size", "review", "advanced", "text_size", "scrubber_actions", "actions_launcher" }
+    local pages = { "main", "layout", "appearance", "quick_menu", "quick_menu_start_tab", "favorite_fonts", "choose_wallpaper", "title_bg", "rounded_style", "popups", "swipe_up", "dict_buttons", "dict_text_size", "sel_buttons", "sel_pos", "sel_size", "review", "advanced", "scrubber_actions", "actions_launcher" }
     local max_item_w = 0
 
     for _i, pid in ipairs(pages) do
@@ -1793,6 +1979,7 @@ end
 
 function ScrubberSettings:pushView(target)
     if target == "custom_icons" then self._icons_page = 1 end
+    if target == "favorite_fonts" then self._fonts_page = 1 end
     table.insert(self.history, self.current_view)
     self.current_view = target
     self:refreshView()
@@ -2103,6 +2290,13 @@ function ScrubberSettings:getAvailableActions()
                         id = action_id,
                         title = tostring(raw_t),
                         category = "none",
+                        -- the sections KOReader lists the action in (see getActionSections)
+                        flags = {
+                            general = def.general == true, device = def.device == true,
+                            screen = def.screen == true, filemanager = def.filemanager == true,
+                            reader = def.reader == true, rolling = def.rolling == true,
+                            paging = def.paging == true,
+                        },
                     })
                 end
             end
@@ -2115,10 +2309,62 @@ function ScrubberSettings:getAvailableActions()
     return results
 end
 
+-- The actions grouped the way KOReader groups them in its own menus. The scrubber
+-- only runs inside a book or PDF, so the "File browser" section is left out: what
+-- only works from the file browser would do nothing here. (An action that is also
+-- in another section stays in that one. What no section claims, and is not for the
+-- file browser, goes last under "Other", so nothing usable is lost.)
+local ACTION_SECTIONS = {
+    { "general", "settings-2.svg" },
+    { "device",  "zap.svg" },
+    { "screen",  "sun.svg" },
+    { "reader",  "book-open-text.svg" },
+    { "rolling", "view-continuous.svg" },
+    { "paging",  "view-page.svg" },
+}
+
+local function actionSectionTitle(key)
+    if key == "general" then return _("General")
+    elseif key == "device" then return _("Device")
+    elseif key == "screen" then return _("Screen and lights")
+    elseif key == "reader" then return _("Reader")
+    elseif key == "rolling" then return _("Reflowable documents (epub, fb2, txt…)")
+    elseif key == "paging" then return _("Fixed layout documents (pdf, djvu, pics…)")
+    end
+    return key
+end
+
+function ScrubberSettings:getActionSections(actions)
+    local out, used = {}, {}
+    for _i, sec in ipairs(ACTION_SECTIONS) do
+        local items = {}
+        for _j, a in ipairs(actions) do
+            if a.flags and a.flags[sec[1]] then
+                items[#items + 1] = a
+                used[a.id] = true
+            end
+        end
+        if #items > 0 then
+            out[#out + 1] = { key = sec[1], title = actionSectionTitle(sec[1]), icon = sec[2], items = items }
+        end
+    end
+    local rest = {}
+    for _i, a in ipairs(actions) do
+        local f = a.flags or {}
+        if not used[a.id] and not f.filemanager then rest[#rest + 1] = a end
+    end
+    if #rest > 0 then
+        out[#out + 1] = { key = "other", title = _("Other"), icon = "package.svg", items = rest }
+    end
+    return out
+end
+
 local ActionSelectDialog = InputContainer:extend{
     ui = nil,
     scrubber_ui = nil,
     actions = nil,
+    sections = nil,      -- the actions by section (getActionSections); nil: one flat list
+    section_key = nil,   -- the section being looked at; nil: the list of sections
     page = 1,
     items_per_page = 14,
     card_rect = nil,
@@ -2150,6 +2396,32 @@ function ActionSelectDialog:init()
     end
 end
 
+-- What the rows show: the sections, or the actions of the section chosen (or all
+-- of them when there are no sections).
+function ActionSelectDialog:currentList()
+    if not self.sections then return self.actions or {} end
+    if not self.section_key then
+        local out = {}
+        for _i, sec in ipairs(self.sections) do
+            out[#out + 1] = { kind = "section", key = sec.key, title = sec.title, icon = sec.icon, count = #sec.items }
+        end
+        return out
+    end
+    for _i, sec in ipairs(self.sections) do
+        if sec.key == self.section_key then return sec.items end
+    end
+    return {}
+end
+
+-- The title of the section being looked at, if any.
+function ActionSelectDialog:sectionTitle()
+    if not (self.sections and self.section_key) then return nil end
+    for _i, sec in ipairs(self.sections) do
+        if sec.key == self.section_key then return sec.title end
+    end
+    return nil
+end
+
 function ActionSelectDialog:updateLayout()
     local sw = Screen:getWidth()
     local sh = Screen:getHeight()
@@ -2173,7 +2445,8 @@ function ActionSelectDialog:updateLayout()
     end
     self.items_per_page = ipp
 
-    local total_items = #(self.actions or {})
+    local list = self:currentList()
+    local total_items = #list
     self.total_pages = math.max(1, math.ceil(total_items / self.items_per_page))
     self.page = math.max(1, math.min(self.page, self.total_pages))
 
@@ -2181,7 +2454,7 @@ function ActionSelectDialog:updateLayout()
     local end_idx = math.min(start_idx + self.items_per_page - 1, total_items)
     self.current_items = {}
     for i = start_idx, end_idx do
-        table.insert(self.current_items, self.actions[i])
+        table.insert(self.current_items, list[i])
     end
 
     -- Mismo ancho y misma posición que la ventana de ajustes (a la derecha, pegada a la barra superior)
@@ -2290,7 +2563,7 @@ function ActionSelectDialog:paintTo(bb, x, y)
         end
 
         local tw_title = TextWidget:new{
-            text = _("Add Scrubber Action"),
+            text = self:sectionTitle() or _("Add Scrubber Action"),
             face = Font:getFace("cfont", scaleText(12)),
             bold = true,
             fgcolor = Blitbuffer.COLOR_BLACK,
@@ -2322,7 +2595,9 @@ function ActionSelectDialog:paintTo(bb, x, y)
             bb:paintRect(r.x + pad, ry, r.w - pad * 2, 1, ROW_DIVIDER_COLOR)
         end
 
-        local icon_name = ScrubberSettings.getActionIcon and ScrubberSettings:getActionIcon(item) or "package.svg"
+        local is_section = (item.kind == "section")
+        local icon_name = is_section and item.icon
+            or (ScrubberSettings.getActionIcon and ScrubberSettings:getActionIcon(item) or "package.svg")
         local icon_sz = scale(17)
         local text_x = r.x + pad + scale(4)
 
@@ -2333,7 +2608,7 @@ function ActionSelectDialog:paintTo(bb, x, y)
             text_x = text_x + icon_sz + scale(8)
         end
 
-        local max_tw = math.max(scale(40), r.w - (text_x - r.x) - scale(28))
+        local max_tw = math.max(scale(40), r.w - (text_x - r.x) - (is_section and scale(60) or scale(28)))
         local tw_item = TextWidget:new{
             text = tostring(item.title or item.id),
             face = Font:getFace("cfont", scaleText(11)),
@@ -2345,25 +2620,43 @@ function ActionSelectDialog:paintTo(bb, x, y)
         tw_item:paintTo(bb, text_x, ry + math.floor((rh - isz.h) / 2))
         tw_item:free()
 
-        local is_already_added = false
-        for _i, ex in ipairs(saved_actions) do
-            local ex_id = (type(ex) == "table" and ex.id) or ex
-            if ex_id == item.id then
-                is_already_added = true
-                break
+        if is_section then
+            -- A section: how many actions it has, and "›" (it opens)
+            local tw_chev = TextWidget:new{
+                text = "›", face = Font:getFace("cfont", scaleText(13)), bold = true,
+                fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+            }
+            local csz = tw_chev:getSize()
+            tw_chev:paintTo(bb, r.x + r.w - pad - csz.w, ry + math.floor((rh - csz.h) / 2))
+            tw_chev:free()
+            local tw_cnt = TextWidget:new{
+                text = tostring(item.count or 0), face = Font:getFace("cfont", scaleText(10)),
+                fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+            }
+            local nsz = tw_cnt:getSize()
+            tw_cnt:paintTo(bb, r.x + r.w - pad - csz.w - scale(8) - nsz.w, ry + math.floor((rh - nsz.h) / 2))
+            tw_cnt:free()
+        else
+            local is_already_added = false
+            for _i, ex in ipairs(saved_actions) do
+                local ex_id = (type(ex) == "table" and ex.id) or ex
+                if ex_id == item.id then
+                    is_already_added = true
+                    break
+                end
             end
-        end
 
-        -- Ya agregada: tilde negro (como las opciones tildadas de ajustes); si no, "+" gris
-        local tw_sym = TextWidget:new{
-            text = is_already_added and "✓" or "+",
-            face = Font:getFace("cfont", scaleText(is_already_added and 12 or 13)),
-            bold = true,
-            fgcolor = is_already_added and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY,
-        }
-        local psz = tw_sym:getSize()
-        tw_sym:paintTo(bb, r.x + r.w - pad - psz.w, ry + math.floor((rh - psz.h) / 2))
-        tw_sym:free()
+            -- Ya agregada: tilde negro (como las opciones tildadas de ajustes); si no, "+" gris
+            local tw_sym = TextWidget:new{
+                text = is_already_added and "✓" or "+",
+                face = Font:getFace("cfont", scaleText(is_already_added and 12 or 13)),
+                bold = true,
+                fgcolor = is_already_added and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY,
+            }
+            local psz = tw_sym:getSize()
+            tw_sym:paintTo(bb, r.x + r.w - pad - psz.w, ry + math.floor((rh - psz.h) / 2))
+            tw_sym:free()
+        end
     end
 
     -- Paginador (puntitos o |< < 1/N > >|), sin línea encima, igual que Custom icons
@@ -2423,7 +2716,15 @@ function ActionSelectDialog:onTap(arg1, arg2)
             self._flash_busy = false
             self._pressed_header = false
             if self._closed then return end
-            self:closeDialog()
+            if self.section_key then
+                -- inside a section: back to the list of sections
+                self.section_key = nil
+                self.page = 1
+                self:updateLayout()
+                UIManager:setDirty(self, "ui", self.card_rect)
+            else
+                self:closeDialog()
+            end
         end)
         return true
     end
@@ -2431,6 +2732,24 @@ function ActionSelectDialog:onTap(arg1, arg2)
     for idx, rdef in ipairs(self.row_dimens or {}) do
         if pointInRect(p, rdef.dimen) then
             local act = rdef.item
+
+            -- A section: it opens (same grey pill as any row)
+            if act.kind == "section" then
+                self._pressed_row = idx
+                self._flash_busy = true
+                UIManager:setDirty(self, "ui", self.card_rect)
+                UIManager:scheduleIn(0.1, function()
+                    self._flash_busy = false
+                    self._pressed_row = nil
+                    if self._closed then return end
+                    self.section_key = act.key
+                    self.page = 1
+                    self:updateLayout()
+                    UIManager:setDirty(self, "ui", self.card_rect)
+                end)
+                return true
+            end
+
             local saved = (G_reader_settings and G_reader_settings:readSetting("page_scrubber_quick_actions")) or {}
             for _i, existing in ipairs(saved) do
                 local existing_id = (type(existing) == "table" and existing.id) or existing
@@ -3373,10 +3692,15 @@ function ScrubberSettings:openAddActionDialog()
 
     UIManager:close(self)
 
+    -- By section, as KOReader lists its actions; the flat list if no section came out
+    local sections = self:getActionSections(actions)
+    if #sections == 0 then sections = nil end
+
     local dlg = ActionSelectDialog:new{
         ui = ui,
         scrubber_ui = scrubber_ui,
         actions = actions,
+        sections = sections,
         popup_w = self.card_w,
         on_close = function()
             do   -- mismo tick (sin nextTick): se dibuja junto con el cierre del diálogo, sin parpadeo
@@ -3938,146 +4262,158 @@ function ScrubberSettings:exportNotes()
     local safe_title = title:gsub("%s+", "_"):gsub("[\\/:*?\"<>|]", "")
     local default_filename = safe_title .. "_" .. _("Notes") .. ".md"
 
-    -- Con el teclado de KiKome activado el nombre se escribe en el campo del plugin; si no, el diálogo de KOReader
-    local PromptDialog = InputDialog
-    local ok_pd, ps_dialog = pcall(require, "ps_notes_dialog")
-    if ok_pd and ps_dialog and ps_dialog.InputDialog and ps_dialog.useKikomeKeyboard() then
-        PromptDialog = ps_dialog.InputDialog
+    -- Lo que hace Save: escribir el .md con los resaltados, notas y marcadores del libro
+    local function doExport(filename)
+        local info = InfoMessage:new{ text = _("Exporting...") }
+        UIManager:show(info)
+        UIManager:forceRePaint()
+
+        UIManager:scheduleIn(0.1, function()
+            local bm_pages_set = {}
+            pcall(function()
+                local bms = ui.doc_props and ui.doc_props.bookmarks
+                if type(bms) == "table" then
+                    for k, v in pairs(bms) do
+                        local p = tonumber(k) or (type(v) == "table" and (tonumber(v.page) or tonumber(v.pageno)))
+                        if p then bm_pages_set[math.floor(p)] = true end
+                    end
+                end
+            end)
+
+            local annotations = ui.annotation and ui.annotation.annotations or {}
+            local pages = {}
+            local page_order = {}
+
+            for _i, ann in ipairs(annotations) do
+                local p = tonumber(ann.pageno) or tonumber(ann.page) or tonumber(ann.pos0)
+                if type(ann.page) == "string" and ui.document and ui.document.getPageFromXPointer then
+                    pcall(function() p = ui.document:getPageFromXPointer(ann.page) end)
+                end
+                if p then
+                    p = math.floor(p)
+                    local has_drawer = ann.drawer ~= nil
+                    local has_note = ann.note and ann.note ~= ""
+                    if has_drawer or has_note then
+                        if not pages[p] then
+                            pages[p] = {}
+                            table.insert(page_order, p)
+                        end
+                        table.insert(pages[p], ann)
+                    else
+                        bm_pages_set[p] = true
+                    end
+                end
+            end
+            table.sort(page_order)
+
+            local bm_list = {}
+            for p, _v in pairs(bm_pages_set) do table.insert(bm_list, p) end
+            table.sort(bm_list)
+
+            local export_dir = ""
+            pcall(function()
+                local export_dir_ok, res = pcall(function()
+                    if ui.document and ui.document.file then
+                        return ui.document.file:match("^(.*[/\\])") or ""
+                    end
+                    return ""
+                end)
+                if export_dir_ok then export_dir = res end
+                if export_dir == "" then
+                    local DataStorage = require("datastorage")
+                    export_dir = DataStorage:getDataDir() .. "/"
+                end
+            end)
+
+            local full_path = export_dir .. filename
+            if not full_path:match("%.md$") then full_path = full_path .. ".md" end
+
+            local ok_export = pcall(function()
+                local f = io.open(full_path, "w")
+                if f then
+                    f:write("# " .. title .. "\n\n")
+                    if #bm_list > 0 then f:write("⚑ : " .. table.concat(bm_list, ", ") .. "\n\n") end
+                    f:write("---\n\n")
+                    for _i, p in ipairs(page_order) do
+                        f:write("## " .. tostring(p) .. "\n")
+
+                        for _i, ann in ipairs(pages[p]) do
+                            if ann.text and ann.text ~= "" then
+                                local text = ann.text:gsub("\n", " ")
+                                local drawer = ann.drawer or "lighten"
+                                if drawer == "invert" then f:write("> ◧ *" .. text .. "*\n")
+                                elseif drawer == "underscore" then f:write("> ﹏ **" .. text .. "**\n")
+                                elseif drawer == "strikeout" then f:write("> ✖ ~~" .. text .. "~~\n")
+                                else f:write("> ✪ " .. text .. "\n") end
+                            end
+                            if ann.note and ann.note ~= "" then f:write("- " .. ann.note:gsub("\n", " ") .. "\n") end
+                            f:write("\n")
+                        end
+                        f:write("---\n\n")
+                    end
+                    f:close()
+                    UIManager:close(info)
+                    local success_box = ConfirmBox:new{
+                        text = _("Saved successfully in:") .. "\n\n" .. full_path,
+                        ok_text = _("OK"),
+                    }
+                    UIManager:show(success_box)
+                else
+                    UIManager:close(info)
+                    local err_box = ConfirmBox:new{
+                        text = _("Failed to export notes"),
+                        ok_text = _("OK"),
+                    }
+                    UIManager:show(err_box)
+                end
+            end)
+
+            if not ok_export then
+                UIManager:close(info)
+                local err_box = ConfirmBox:new{
+                    text = _("System Error exporting notes."),
+                    ok_text = _("OK"),
+                }
+                UIManager:show(err_box)
+            end
+        end)
     end
 
-    local dialog
-    dialog = PromptDialog:new{
-        title = _("Export as..."),
-        input = default_filename,
-        buttons = {
-            {
-                { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
-                {
-                    text = _("Save"),
-                    is_enter_default = true,
-                    callback = function()
-                        local filename = dialog:getInputText()
-                        UIManager:close(dialog)
-
-                        local info = InfoMessage:new{ text = _("Exporting...") }
-                        UIManager:show(info)
-                        UIManager:forceRePaint()
-
-                        UIManager:scheduleIn(0.1, function()
-                            local bm_pages_set = {}
-                            pcall(function()
-                                local bms = ui.doc_props and ui.doc_props.bookmarks
-                                if type(bms) == "table" then
-                                    for k, v in pairs(bms) do
-                                        local p = tonumber(k) or (type(v) == "table" and (tonumber(v.page) or tonumber(v.pageno)))
-                                        if p then bm_pages_set[math.floor(p)] = true end
-                                    end
-                                end
-                            end)
-
-                            local annotations = ui.annotation and ui.annotation.annotations or {}
-                            local pages = {}
-                            local page_order = {}
-
-                            for _i, ann in ipairs(annotations) do
-                                local p = tonumber(ann.pageno) or tonumber(ann.page) or tonumber(ann.pos0)
-                                if type(ann.page) == "string" and ui.document and ui.document.getPageFromXPointer then
-                                    pcall(function() p = ui.document:getPageFromXPointer(ann.page) end)
-                                end
-                                if p then
-                                    p = math.floor(p)
-                                    local has_drawer = ann.drawer ~= nil
-                                    local has_note = ann.note and ann.note ~= ""
-                                    if has_drawer or has_note then
-                                        if not pages[p] then
-                                            pages[p] = {}
-                                            table.insert(page_order, p)
-                                        end
-                                        table.insert(pages[p], ann)
-                                    else
-                                        bm_pages_set[p] = true
-                                    end
-                                end
-                            end
-                            table.sort(page_order)
-
-                            local bm_list = {}
-                            for p, _v in pairs(bm_pages_set) do table.insert(bm_list, p) end
-                            table.sort(bm_list)
-
-                            local export_dir = ""
-                            pcall(function()
-                                local export_dir_ok, res = pcall(function()
-                                    if ui.document and ui.document.file then
-                                        return ui.document.file:match("^(.*[/\\])") or ""
-                                    end
-                                    return ""
-                                end)
-                                if export_dir_ok then export_dir = res end
-                                if export_dir == "" then
-                                    local DataStorage = require("datastorage")
-                                    export_dir = DataStorage:getDataDir() .. "/"
-                                end
-                            end)
-
-                            local full_path = export_dir .. filename
-                            if not full_path:match("%.md$") then full_path = full_path .. ".md" end
-
-                            local ok_export = pcall(function()
-                                local f = io.open(full_path, "w")
-                                if f then
-                                    f:write("# " .. title .. "\n\n")
-                                    if #bm_list > 0 then f:write("⚑ : " .. table.concat(bm_list, ", ") .. "\n\n") end
-                                    f:write("---\n\n")
-                                    for _i, p in ipairs(page_order) do
-                                        f:write("## " .. tostring(p) .. "\n")
-
-                                        for _i, ann in ipairs(pages[p]) do
-                                            if ann.text and ann.text ~= "" then
-                                                local text = ann.text:gsub("\n", " ")
-                                                local drawer = ann.drawer or "lighten"
-                                                if drawer == "invert" then f:write("> ◧ *" .. text .. "*\n")
-                                                elseif drawer == "underscore" then f:write("> ﹏ **" .. text .. "**\n")
-                                                elseif drawer == "strikeout" then f:write("> ✖ ~~" .. text .. "~~\n")
-                                                else f:write("> ✪ " .. text .. "\n") end
-                                            end
-                                            if ann.note and ann.note ~= "" then f:write("- " .. ann.note:gsub("\n", " ") .. "\n") end
-                                            f:write("\n")
-                                        end
-                                        f:write("---\n\n")
-                                    end
-                                    f:close()
-                                    UIManager:close(info)
-                                    local success_box = ConfirmBox:new{
-                                        text = _("Saved successfully in:") .. "\n\n" .. full_path,
-                                        ok_text = _("OK"),
-                                    }
-                                    UIManager:show(success_box)
-                                else
-                                    UIManager:close(info)
-                                    local err_box = ConfirmBox:new{
-                                        text = _("Failed to export notes"),
-                                        ok_text = _("OK"),
-                                    }
-                                    UIManager:show(err_box)
-                                end
-                            end)
-
-                            if not ok_export then
-                                UIManager:close(info)
-                                local err_box = ConfirmBox:new{
-                                    text = _("System Error exporting notes."),
-                                    ok_text = _("OK"),
-                                }
-                                UIManager:show(err_box)
-                            end
-                        end)
-                    end
-                }
-            }
+    -- El nombre se escribe en el panel del plugin (el mismo del buscador: Cancel, título y Save arriba, la píldora gris
+    -- con el nombre debajo); con el cursor antes de ".md". Si el panel no carga, el diálogo de KOReader.
+    local shown = pcall(function()
+        local Prompt = require("ps_search_prompt")
+        Prompt.show{
+            title = _("Export as..."),
+            text = default_filename,
+            pos = default_filename:match("%.md$") and (#default_filename - 3) or nil,
+            all_text = _("Save"),
+            arrows = false,
+            on_search = function(filename) doExport(filename) end,
         }
-    }
-    UIManager:show(dialog)
+    end)
+    if not shown then
+        local dialog
+        dialog = InputDialog:new{
+            title = _("Export as..."),
+            input = default_filename,
+            buttons = {
+                {
+                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+                    {
+                        text = _("Save"),
+                        is_enter_default = true,
+                        callback = function()
+                            local filename = dialog:getInputText()
+                            UIManager:close(dialog)
+                            doExport(filename)
+                        end,
+                    },
+                },
+            },
+        }
+        UIManager:show(dialog)
+    end
 end
 
 function ScrubberSettings:paintTo(bb, x, y)
@@ -4147,6 +4483,14 @@ function ScrubberSettings:paintTo(bb, x, y)
         bb:paintRect(r.x + border, hy + hh - 1, r.w - (border * 2), 1, Blitbuffer.COLOR_BLACK)
     end
 
+    -- La fila que se arrastra se marca con la misma pastilla gris que una fila presionada
+    local pressed_row = self._pressed_row
+    if self._drag then
+        for i, rd in ipairs(self.row_dimens or {}) do
+            if self:rowIsDragged(rd.item) then pressed_row = i break end
+        end
+    end
+
     for idx, rdef in ipairs(self.row_dimens or {}) do
         local item = rdef.item
         local ry = rdef.dimen.y
@@ -4168,13 +4512,13 @@ function ScrubberSettings:paintTo(bb, x, y)
         end
 
         -- Fila presionada: pastilla redondeada gris clarito (mismo estilo que el menú derecho)
-        if self._pressed_row == idx then
+        if pressed_row == idx then
             local pin = scale(6)
             paintRoundRect(bb, r.x + border + pin, ry + scale(2), r.w - (border + pin) * 2, rh - scale(4), scale(10), PRESSED_ROW_BG)
         end
 
         -- Divisor gris con sangría (no se dibuja entre grupos ni pegado a la pastilla)
-        if idx > 1 and not item.section and self._pressed_row ~= idx and self._pressed_row ~= (idx - 1) then
+        if idx > 1 and not item.section and pressed_row ~= idx and pressed_row ~= (idx - 1) then
             bb:paintRect(r.x + pad, ry, r.w - pad * 2, 1, ROW_DIVIDER_COLOR)
         end
 
@@ -4200,7 +4544,28 @@ function ScrubberSettings:paintTo(bb, x, y)
             end)
         end
 
-        local icon_offset_x = scale(4)
+        -- Filas con orden: el asa (grip) a la izquierda; se mantiene apretada la fila para arrastrarla
+        local is_orderable = (item.kind == "orderable_toggle" or item.kind == "orderable_action")
+        local grip_slot = is_orderable and scale(24) or 0
+        if is_orderable then
+            local grip_sz = scale(16)
+            local grip = loadSvg("grip-vertical.svg", grip_sz,
+                (pressed_row == idx) and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY)
+            local gx = r.x + pad + scale(4)
+            if grip then
+                local gy = ry + math.floor((rh - grip_sz) / 2)
+                pcall(function() grip:paintTo(bb, gx, gy) end)
+            else
+                local tw_grip = TextWidget:new{
+                    text = "≡", face = Font:getFace("cfont", scaleText(12)), bold = true,
+                    fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+                }
+                local gsz = tw_grip:getSize()
+                tw_grip:paintTo(bb, gx, ry + math.floor((rh - gsz.h) / 2))
+                tw_grip:free()
+            end
+        end
+        local icon_offset_x = scale(4) + grip_slot
         local text_x = r.x + pad + icon_offset_x
         local icon_sz = scale(17)
 
@@ -4243,10 +4608,10 @@ function ScrubberSettings:paintTo(bb, x, y)
             right_reserved = right_reserved + tw_val:getSize().w + scale(10)
         end
         if item.kind == "orderable_action" then
-            -- Scrubber Actions y Favorite Fonts: reservan espacio para papelera, divisor y flechas (↑ ↓)
-            right_reserved = scale(94)
+            -- Scrubber Actions y Favorite Fonts: reservan espacio para la papelera
+            right_reserved = scale(40)
         elseif item.kind == "orderable_toggle" then
-            right_reserved = scale(98)
+            right_reserved = scale(44)
         end
         -- Wallpapers y opciones de radio usan el default de scale(28) para aprovechar todo el ancho hasta el tilde
         local max_tw = math.max(scale(40), r.w - (text_x - r.x) - right_reserved)
@@ -4264,11 +4629,8 @@ function ScrubberSettings:paintTo(bb, x, y)
         tw_item:free()
 
         if item.kind == "orderable_toggle" then
-            local check_w = scale(32)
-            local arrow_w = scale(22)
+            -- El toggle a la derecha, pegado al borde (\u{EC20} / \u{EC21})
             local is_chk = (self:readSetting(item.setting, item.default) == true)
-
-            -- 1. Toggle switch a la derecha (\u{EC20} / \u{EC21})
             local toggle_str = is_chk and "\u{EC20}" or "\u{EC21}"
             local tw_chk = TextWidget:new{
                 text = toggle_str,
@@ -4279,64 +4641,11 @@ function ScrubberSettings:paintTo(bb, x, y)
             tw_chk:paintTo(bb, r.x + r.w - pad - cksz.w, ry + math.floor((rh - cksz.h) / 2))
             tw_chk:free()
 
-            -- Divisor sutil entre flechas y checkbox
-            local div_x = r.x + r.w - pad - check_w - scale(4)
-            bb:paintRect(div_x, ry + scale(5), 1, rh - scale(10), ROW_DIVIDER_COLOR)
-
-            local icon_sz = scale(16)
-
-            -- 2. Flecha ABAJO [ ↓ ]
-            local can_down = (item.can_down ~= nil) and item.can_down or (item.order_idx < item.total_items)
-            if can_down then
-                local down_slot_x = div_x - scale(4) - arrow_w
-                local down_icon = loadSvg("chevron-down.svg", icon_sz, Blitbuffer.COLOR_BLACK)
-
-                if down_icon then
-                    local ix = down_slot_x + math.floor((arrow_w - icon_sz) / 2)
-                    local iy = ry + math.floor((rh - icon_sz) / 2)
-                    pcall(function() down_icon:paintTo(bb, ix, iy) end)
-                else
-                    local tw_down = TextWidget:new{
-                        text = "↓",
-                        face = Font:getFace("cfont", scaleText(12)),
-                        bold = true,
-                        fgcolor = Blitbuffer.COLOR_BLACK,
-                    }
-                    local dsz = tw_down:getSize()
-                    tw_down:paintTo(bb, down_slot_x + math.floor((arrow_w - dsz.w) / 2), ry + math.floor((rh - dsz.h) / 2))
-                    tw_down:free()
-                end
-            end
-
-            -- 3. Flecha ARRIBA [ ↑ ]
-            local can_up = (item.can_up ~= nil) and item.can_up or (item.order_idx > 1)
-            if can_up then
-                local up_slot_x = div_x - scale(4) - (arrow_w * 2)
-                local up_icon = loadSvg("chevron-up.svg", icon_sz, Blitbuffer.COLOR_BLACK)
-
-                if up_icon then
-                    local ix = up_slot_x + math.floor((arrow_w - icon_sz) / 2)
-                    local iy = ry + math.floor((rh - icon_sz) / 2)
-                    pcall(function() up_icon:paintTo(bb, ix, iy) end)
-                else
-                    local tw_up = TextWidget:new{
-                        text = "↑",
-                        face = Font:getFace("cfont", scaleText(12)),
-                        bold = true,
-                        fgcolor = Blitbuffer.COLOR_BLACK,
-                    }
-                    local usz = tw_up:getSize()
-                    tw_up:paintTo(bb, up_slot_x + math.floor((arrow_w - usz.w) / 2), ry + math.floor((rh - usz.h) / 2))
-                    tw_up:free()
-                end
-            end
-
         elseif item.kind == "orderable_action" then
             local trash_w = scale(26)
-            local arrow_w = scale(22)
             local icon_sz = scale(16)
 
-            -- 1. Botón Papelera (trash-2.svg)
+            -- Papelera (trash-2.svg) a la derecha
             local trash_slot_x = r.x + r.w - pad - trash_w
             local trash_icon = loadSvg("trash-2.svg", icon_sz, Blitbuffer.COLOR_BLACK)
             if trash_icon then
@@ -4353,52 +4662,6 @@ function ScrubberSettings:paintTo(bb, x, y)
                 local dsz = tw_del:getSize()
                 tw_del:paintTo(bb, trash_slot_x + math.floor((trash_w - dsz.w) / 2), ry + math.floor((rh - dsz.h) / 2))
                 tw_del:free()
-            end
-
-            -- Divisor sutil entre flechas y papelera
-            local div_x = trash_slot_x - scale(4)
-            bb:paintRect(div_x, ry + scale(5), 1, rh - scale(10), ROW_DIVIDER_COLOR)
-
-            -- 2. Flecha ABAJO [ ↓ ]
-            if item.can_down then
-                local down_slot_x = div_x - scale(4) - arrow_w
-                local down_icon = loadSvg("chevron-down.svg", icon_sz, Blitbuffer.COLOR_BLACK)
-                if down_icon then
-                    local ix = down_slot_x + math.floor((arrow_w - icon_sz) / 2)
-                    local iy = ry + math.floor((rh - icon_sz) / 2)
-                    pcall(function() down_icon:paintTo(bb, ix, iy) end)
-                else
-                    local tw_down = TextWidget:new{
-                        text = "↓",
-                        face = Font:getFace("cfont", scaleText(12)),
-                        bold = true,
-                        fgcolor = Blitbuffer.COLOR_BLACK,
-                    }
-                    local dsz = tw_down:getSize()
-                    tw_down:paintTo(bb, down_slot_x + math.floor((arrow_w - dsz.w) / 2), ry + math.floor((rh - dsz.h) / 2))
-                    tw_down:free()
-                end
-            end
-
-            -- 3. Flecha ARRIBA [ ↑ ]
-            if item.can_up then
-                local up_slot_x = div_x - scale(4) - (arrow_w * 2)
-                local up_icon = loadSvg("chevron-up.svg", icon_sz, Blitbuffer.COLOR_BLACK)
-                if up_icon then
-                    local ix = up_slot_x + math.floor((arrow_w - icon_sz) / 2)
-                    local iy = ry + math.floor((rh - icon_sz) / 2)
-                    pcall(function() up_icon:paintTo(bb, ix, iy) end)
-                else
-                    local tw_up = TextWidget:new{
-                        text = "↑",
-                        face = Font:getFace("cfont", scaleText(12)),
-                        bold = true,
-                        fgcolor = Blitbuffer.COLOR_BLACK,
-                    }
-                    local usz = tw_up:getSize()
-                    tw_up:paintTo(bb, up_slot_x + math.floor((arrow_w - usz.w) / 2), ry + math.floor((rh - usz.h) / 2))
-                    tw_up:free()
-                end
             end
 
         elseif item.kind == "toggle" then
@@ -4541,6 +4804,14 @@ function ScrubberSettings:_onTapInner(arg1, arg2)
     local ges = arg2 or arg1
     if not ges or not ges.pos then return false end
 
+    -- Un arrastre cuyo "soltar" nunca llegó: este toque solo suelta la fila
+    if self._drag then
+        if self._drag.timer then UIManager:unschedule(self._drag.timer) end
+        self._drag = nil
+        self:redrawRows()
+        return true
+    end
+
     -- Tocar fuera cierra ÚNICAMENTE la ventana de ajustes; retorna true para no pasárselo a PageScrubber
     if not ges.pos:intersectWith(self.popup_rect) then
         UIManager:close(self)
@@ -4571,86 +4842,22 @@ function ScrubberSettings:_onTapInner(arg1, arg2)
                     return true
                 end
 
-                if it.kind == "orderable_toggle" then
-                    local pad = rowPad()
-                    local check_w = scale(32)
-                    local arrow_w = scale(22)
-                    local div_x = r.x + r.w - pad - check_w - scale(4)
-                    local down_left = div_x - scale(4) - arrow_w
-                    local up_left = down_left - arrow_w
-
-                    if ges.pos.x >= div_x then
-                        -- Tocar en la casilla activa/desactiva
+                if it.kind == "orderable_toggle" or it.kind == "orderable_action" then
+                    -- El asa (grip) de la izquierda no responde al toque: solo sirve para arrastrar
+                    local grip_right = r.x + rowPad() + scale(4) + scale(24)
+                    if ges.pos.x < grip_right then
+                        return true
+                    end
+                    if it.kind == "orderable_toggle" then
+                        -- Tocar el toggle, el nombre o el ícono activa / desactiva
                         local cur = (self:readSetting(it.setting, it.default) == true)
                         self:saveSetting(it.setting, not cur)
                         self:refreshView()
-                        return true
-                    elseif ges.pos.x >= down_left then
-                        -- Flecha abajo
-                        local can_down = (it.can_down ~= nil) and it.can_down or (it.order_idx < it.total_items)
-                        if can_down then
-                            self:moveOrderableItem(it.order_setting, it.default_order, it.item_key, 1)
-                            self:refreshView()
-                        end
-                        return true
-                    elseif ges.pos.x >= up_left then
-                        -- Flecha arriba
-                        local can_up = (it.can_up ~= nil) and it.can_up or (it.order_idx > 1)
-                        if can_up then
-                            self:moveOrderableItem(it.order_setting, it.default_order, it.item_key, -1)
-                            self:refreshView()
-                        end
-                        return true
                     else
-                        -- Tocar el nombre/ícono también cambia el estado del checkbox
-                        local cur = (self:readSetting(it.setting, it.default) == true)
-                        self:saveSetting(it.setting, not cur)
-                        self:refreshView()
-                        return true
-                    end
-
-                elseif it.kind == "orderable_action" then
-                    local pad = rowPad()
-                    local trash_w = scale(26)
-                    local arrow_w = scale(22)
-                    local div_x = r.x + r.w - pad - trash_w - scale(4)
-                    local down_left = div_x - scale(4) - arrow_w
-                    local up_left = down_left - arrow_w
-                    local is_font_list = (self.current_view == "favorite_fonts")
-                    local setting_key = is_font_list and "page_scrubber_favorite_fonts" or "page_scrubber_quick_actions"
-
-                    if ges.pos.x >= div_x then
-                        -- Tocar en la papelera: borra el ítem
+                        -- Papelera o nombre: pide confirmación para borrar
                         if it.action then it.action() end
-                        return true
-                    elseif ges.pos.x >= down_left then
-                        -- Flecha abajo: intercambia hacia adelante
-                        if it.can_down then
-                            local acts = self:readSetting(setting_key, {})
-                            local idx = it.action_idx
-                            if acts[idx] and acts[idx + 1] then
-                                acts[idx], acts[idx + 1] = acts[idx + 1], acts[idx]
-                                self:saveSetting(setting_key, acts)
-                                self:refreshView()
-                            end
-                        end
-                        return true
-                    elseif ges.pos.x >= up_left then
-                        -- Flecha arriba: intercambia hacia atrás
-                        if it.can_up then
-                            local acts = self:readSetting(setting_key, {})
-                            local idx = it.action_idx
-                            if acts[idx] and acts[idx - 1] then
-                                acts[idx], acts[idx - 1] = acts[idx - 1], acts[idx]
-                                self:saveSetting(setting_key, acts)
-                                self:refreshView()
-                            end
-                        end
-                        return true
-                    else
-                        if it.action then it.action() end
-                        return true
                     end
+                    return true
 
                 elseif it.kind == "submenu" then
                     self:pushView(it.target)
@@ -4689,11 +4896,6 @@ function ScrubberSettings:_onTapInner(arg1, arg2)
                             UIManager:setDirty(self.scrubber_ui, "ui")
                         end
                         self:refreshView()
-                        return true
-                    end
-
-                    if it.setting == "page_scrubber_text_size" then
-                        self:reopenEntireScrubber()
                         return true
                     end
 
@@ -4919,7 +5121,7 @@ do
             end
         end
 
-        -- Subir / bajar una fila ordenable: mismo toque que las flechas ▲▼ y mismas condiciones
+        -- Subir / bajar una fila ordenable (con teclas físicas)
         local function reorder(self, dir)
             ensure(self)
             local f = self._kfocus
@@ -4934,14 +5136,7 @@ do
                 can = (dir < 0) and it.can_up or it.can_down
             end
             if not can then return end
-            local r = self.popup_rect
-            local arrow_w = scale(22)
-            local tail_w = (it.kind == "orderable_toggle") and scale(32) or scale(26)
-            local div_x = r.x + r.w - rowPad() - tail_w - scale(4)
-            local down_left = div_x - scale(4) - arrow_w
-            local up_left = down_left - arrow_w
-            local x = ((dir < 0) and up_left or down_left) + math.floor(arrow_w / 2)
-            tapAt(self, x, rdef.dimen.y + math.floor(rdef.dimen.h / 2))
+            if self:moveOrderableRow(it, dir) then self:refreshView() end
             self._kfocus = math.max(1, math.min(#self.row_dimens, f + dir))   -- el foco acompaña al elemento
         end
 

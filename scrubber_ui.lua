@@ -596,14 +596,8 @@ function PageScrubber:init()
     self._sh = sh
     local pad = S(16)
 
-    -- Calculamos el offset dinámico según la configuración del usuario
-    local text_size_pref = G_reader_settings and G_reader_settings:readSetting("page_scrubber_text_size") or "medium"
+    -- (Ya no hay un ajuste de tamaño de texto: es automático; para agrandar o achicar, UI Scale (%))
     local t_off = 0
-    if text_size_pref == "small" then t_off = -2
-    elseif text_size_pref == "large" then
-        local is_eink = (Device.isKindle and Device:isKindle()) or (Device.isKobo and Device:isKobo()) or (Device.isEink and Device:isEink())
-        t_off = is_eink and 4 or 2
-    end
 
     -- Aplicamos el desplazamiento a todos los tamaños base
     local S_GRANDE   = S(15 + t_off)
@@ -7152,6 +7146,8 @@ end
 -- pantalla solo se copian la barra de arriba y la de abajo. El medio queda sin tocar, así se ve la página real
 -- del libro (que el lector repintó debajo). Al salir de Aa, el menú apaga el flag y el scrubber vuelve entero.
 function PageScrubber:_paintPeek(bb, x, y)
+    -- Submenú del bookmark: tampoco la barra de arriba (el bookmark está en esa esquina), no se pinta nada
+    if self._peek_hide_top then return end
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local scratch = self._peek_bb
     if scratch and (scratch:getWidth() ~= sw or scratch:getHeight() ~= sh) then
@@ -9333,6 +9329,7 @@ function PageScrubber:onCloseWidget()
     self._closing = true
     pcall(function() require("ps_bar").unregister(self) end)
     self._typo_peek = false
+    self._peek_hide_top = false
     if self._peek_bb then
         pcall(function() self._peek_bb:free() end)
         self._peek_bb = nil

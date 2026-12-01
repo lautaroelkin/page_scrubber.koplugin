@@ -25,6 +25,11 @@ if not ok_icon_mgr then IconManager = nil end
 local _ = require("ps_i18n").gettext   -- cargador único de traducciones (ver ps_i18n.lua)
 local Screen = Device.screen
 
+-- Fondo de la fila del capítulo de origen (donde se abrió el índice) cuando no es la seleccionada: una superficie
+-- gris clarito, sin borde y con la misma esquina que la cápsula negra de la seleccionada. Si se quiere más marcado,
+-- cambiar a COLOR_GRAY_D (o COLOR_LIGHT_GRAY, todavía más).
+local ORIGIN_ROW_BG = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
+
 local function flatten_keys(...)
     local keys = {}
     for i = 1, select("#", ...) do
@@ -122,31 +127,61 @@ local function get_entry_title(ui, entry, page)
     return title
 end
 
-local function splitTitle(text, face_obj, max_w)
-    local tw = TextWidget:new{ text = text, face = face_obj }
-    local w = tw:getSize().w
-    tw:free()
-    if w <= max_w then return { text } end
-    
+-- Parte el título del libro en hasta `max_lines` líneas que entren en `max_w`.
+-- · Se mide con la MISMA negrita con la que se dibuja (antes se medía en normal y se dibujaba en negrita, que es
+--   más ancha: la línea parecía entrar, después se pintaba cortada con "…" y la palabra se perdía).
+-- · Una palabra que sola no entra en una línea se parte por letras y sigue en la línea siguiente.
+-- · Los "…" solo aparecen al final de la última línea, y solo si el título no entra en `max_lines` líneas.
+local function splitTitle(text, face_obj, max_w, max_lines, bold)
+    max_lines = max_lines or 2
+    local function width(s)
+        local tw = TextWidget:new{ text = s, face = face_obj, bold = bold }
+        local w = tw:getSize().w
+        tw:free()
+        return w
+    end
+
+    text = tostring(text or "")
+    text = text:gsub("%s+", " ")
+    text = text:match("^%s*(.-)%s*$")
+    if text == "" or width(text) <= max_w then return { text } end
+
     local words = {}
-    for word in text:gmatch("%S+") do table.insert(words, word) end
-    local line1 = ""
-    local line2 = ""
-    for i, word in ipairs(words) do
-        local test_line = line1 == "" and word or line1 .. " " .. word
-        local test_tw = TextWidget:new{ text = test_line, face = face_obj }
-        local test_w = test_tw:getSize().w
-        test_tw:free()
-        if test_w <= max_w then
-            line1 = test_line
+    for word in text:gmatch("%S+") do words[#words + 1] = word end
+
+    local lines = {}
+    local cur = ""
+    local i = 1
+    while i <= #words and #lines < max_lines - 1 do
+        local word = words[i]
+        local cand = (cur == "") and word or (cur .. " " .. word)
+        if width(cand) <= max_w then
+            cur = cand
+            i = i + 1
+        elseif cur ~= "" then
+            lines[#lines + 1] = cur          -- la palabra se reintenta al principio de la línea nueva
+            cur = ""
         else
-            for j = i, #words do
-                line2 = line2 == "" and words[j] or line2 .. " " .. words[j]
+            -- una sola palabra más ancha que la línea: se parte por letras y el resto sigue en la próxima
+            local cs = {}
+            for ch in word:gmatch("[%z\1-\127\194-\244][\128-\191]*") do cs[#cs + 1] = ch end
+            local piece, k = "", 1
+            while k <= #cs and width(piece .. cs[k]) <= max_w do
+                piece = piece .. cs[k]
+                k = k + 1
             end
-            break
+            if piece == "" then piece = cs[1] or word; k = 2 end   -- al menos una letra, para no trabarse
+            lines[#lines + 1] = piece
+            words[i] = table.concat(cs, "", k)
+            if words[i] == "" then i = i + 1 end
         end
     end
-    return { line1, line2 }
+
+    -- Última línea: todo lo que quede (si no entra, TextWidget lo corta con "…" recién al final)
+    local rest = cur
+    for j = i, #words do rest = (rest == "") and words[j] or (rest .. " " .. words[j]) end
+    if rest ~= "" then lines[#lines + 1] = rest end
+    return lines
 end
 
 local GlimpseDots = Widget:extend{
@@ -404,10 +439,7 @@ function ScrubberToc:init()
         self:_syncTocPageWithCurrentPage()
     end
 
-    local text_size_pref = G_reader_settings and G_reader_settings:readSetting("page_scrubber_text_size") or "medium"
-    local t_off = 0
-    if text_size_pref == "small" then t_off = -2
-    elseif text_size_pref == "large" then t_off = 2 end
+    local t_off = 0   -- (ya no hay un ajuste de tamaño de texto: es automático)
     self.S_BOTTOM_GRAY = S(14 + t_off)
 
     self.font_title  = Font:getFace("cfont", S(20 + t_off))
@@ -419,7 +451,7 @@ function ScrubberToc:init()
     self.tw_x_inv = createSafeIcon("✕", "x.svg", S(28), Blitbuffer.COLOR_WHITE)
     
     local max_title_w = sw - S(48)
-    self.title_lines = splitTitle(self.book_title, self.font_title, max_title_w)
+    self.title_lines = splitTitle(self.book_title, self.font_title, max_title_w, 2, true)
     self.tw_titles = {}
     for _, txt in ipairs(self.title_lines) do
         table.insert(self.tw_titles, TextWidget:new{ 
@@ -1439,8 +1471,12 @@ function ScrubberToc:_paintToImpl(bb, x, y)
             local this_slots_h = is_stack_row and (slot_h * 2) or slot_h
             local row_rect = Geom:new{ x = S(12), y = curr_y, w = sw - S(24), h = this_slots_h - S(4) }
 
+            local is_origin_ch = (i == origin_idx)
             if is_active then
                 paintRoundRect(bb, row_rect.x, row_rect.y, row_rect.w, row_rect.h, S(8), Blitbuffer.COLOR_BLACK)
+            elseif is_origin_ch then
+                -- Fila de origen: superficie gris en lugar de la línea divisoria (si además es la seleccionada manda el negro)
+                paintRoundRect(bb, row_rect.x, row_rect.y, row_rect.w, row_rect.h, S(8), ORIGIN_ROW_BG)
             else
                 bb:paintRect(row_rect.x + S(8), row_rect.y + row_rect.h + S(1), row_rect.w - S(16), 1, Blitbuffer.COLOR_LIGHT_GRAY)
             end
@@ -1458,7 +1494,7 @@ function ScrubberToc:_paintToImpl(bb, x, y)
             local pg_str = _("Page") .. " " .. disp_p
             
             if not self._tw_pnum_normal then
-                self._tw_pnum_normal = TextWidget:new{ text = "", face = self.font_badge, fgcolor = Blitbuffer.COLOR_BLACK }
+                self._tw_pnum_normal = TextWidget:new{ text = "", face = self.font_badge, fgcolor = Blitbuffer.COLOR_DARK_GRAY }
                 self._tw_pnum_bold   = TextWidget:new{ text = "", face = self.font_badge, bold = true, fgcolor = Blitbuffer.COLOR_WHITE }
             end
             local tw_pnum = is_active and self._tw_pnum_bold or self._tw_pnum_normal
@@ -1482,7 +1518,6 @@ function ScrubberToc:_paintToImpl(bb, x, y)
                 ch_title_text = "• " .. ch_title_text
             end
 
-            local is_origin_ch = (i == self:_getChapterIndexForPage(self._origin_page))
             local dot_gap = S(8)
             local pnum_gap = S(14)   -- separación mínima entre el título (o el punto) y el "Page N"
 

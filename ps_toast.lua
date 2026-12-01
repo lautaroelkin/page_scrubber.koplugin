@@ -39,7 +39,7 @@ local layer             -- el widget que los dibuja a todos mientras haya alguno
 -- ── Medidas ────────────────────────────────────────────────────────────────
 local function measure(entry)
     if entry.tb then return end
-    local f = face(15)
+    local f = face(16)
     local pad_x, pad_y = U(20), U(12)
     local max_text_w = math.floor(Screen:getWidth() * 0.86) - 2 * pad_x
     local natural = 0

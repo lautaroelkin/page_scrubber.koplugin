@@ -44,6 +44,9 @@ local function paintRoundRect(bb, x, y, w, h, r, color)
     paintCornerRect(bb, x, y, w, h, r, color, true, true, true, true)
 end
 
+-- Fondo de la fila del capítulo de origen cuando no es la seleccionada (el mismo que en scrubber_toc.lua)
+local ORIGIN_ROW_BG = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
+
 local function paintBottomRoundedTab(bb, x, y, w, h, r, color)
     if w <= 0 or h <= 0 then return end
     r = math.min(r, h, math.floor(w / 2)) 
@@ -105,44 +108,61 @@ function GlimpsePill:free(...)
     WidgetContainer.free(self, ...)
 end
 
-local function splitTitle(text, face_obj, max_w)
-    local tw = TextWidget:new{ text = text, face = face_obj }
-    local w = tw:getSize().w
-    tw:free()
-    if w <= max_w then return { text } end
+-- Parte el título del libro en hasta `max_lines` líneas que entren en `max_w`.
+-- · Se mide con la MISMA negrita con la que se dibuja (antes se medía en normal y se dibujaba en negrita, que es
+--   más ancha: la línea parecía entrar, después se pintaba cortada con "…" y la palabra se perdía).
+-- · Una palabra que sola no entra en una línea se parte por letras y sigue en la línea siguiente.
+-- · Los "…" solo aparecen al final de la última línea, y solo si el título no entra en `max_lines` líneas.
+local function splitTitle(text, face_obj, max_w, max_lines, bold)
+    max_lines = max_lines or 2
+    local function width(s)
+        local tw = TextWidget:new{ text = s, face = face_obj, bold = bold }
+        local w = tw:getSize().w
+        tw:free()
+        return w
+    end
+
+    text = tostring(text or "")
+    text = text:gsub("%s+", " ")
+    text = text:match("^%s*(.-)%s*$")
+    if text == "" or width(text) <= max_w then return { text } end
 
     local words = {}
-    for word in text:gmatch("%S+") do table.insert(words, word) end
-    local line1, line2, line3 = "", "", ""
-    for i, word in ipairs(words) do
-        local test_line = (line1 == "") and word or (line1 .. " " .. word)
-        local test_tw = TextWidget:new{ text = test_line, face = face_obj }
-        local test_w = test_tw:getSize().w
-        test_tw:free()
-        if test_w <= max_w then
-            line1 = test_line
+    for word in text:gmatch("%S+") do words[#words + 1] = word end
+
+    local lines = {}
+    local cur = ""
+    local i = 1
+    while i <= #words and #lines < max_lines - 1 do
+        local word = words[i]
+        local cand = (cur == "") and word or (cur .. " " .. word)
+        if width(cand) <= max_w then
+            cur = cand
+            i = i + 1
+        elseif cur ~= "" then
+            lines[#lines + 1] = cur          -- la palabra se reintenta al principio de la línea nueva
+            cur = ""
         else
-            for j = i, #words do
-                local w2 = words[j]
-                local test_line2 = (line2 == "") and w2 or (line2 .. " " .. w2)
-                local test_tw2 = TextWidget:new{ text = test_line2, face = face_obj }
-                local test_w2 = test_tw2:getSize().w
-                test_tw2:free()
-                if test_w2 <= max_w then
-                    line2 = test_line2
-                else
-                    for k = j, #words do
-                        line3 = (line3 == "") and words[k] or (line3 .. " " .. words[k])
-                    end
-                    break
-                end
+            -- una sola palabra más ancha que la línea: se parte por letras y el resto sigue en la próxima
+            local cs = {}
+            for ch in word:gmatch("[%z\1-\127\194-\244][\128-\191]*") do cs[#cs + 1] = ch end
+            local piece, k = "", 1
+            while k <= #cs and width(piece .. cs[k]) <= max_w do
+                piece = piece .. cs[k]
+                k = k + 1
             end
-            break
+            if piece == "" then piece = cs[1] or word; k = 2 end   -- al menos una letra, para no trabarse
+            lines[#lines + 1] = piece
+            words[i] = table.concat(cs, "", k)
+            if words[i] == "" then i = i + 1 end
         end
     end
-    if line3 ~= "" then return { line1, line2, line3 } end
-    if line2 ~= "" then return { line1, line2 } end
-    return { line1 }
+
+    -- Última línea: todo lo que quede (si no entra, TextWidget lo corta con "…" recién al final)
+    local rest = cur
+    for j = i, #words do rest = (rest == "") and words[j] or (rest .. " " .. words[j]) end
+    if rest ~= "" then lines[#lines + 1] = rest end
+    return lines
 end
 
 local TocLandscapeView = {}
@@ -303,7 +323,13 @@ function TocLandscapeView.paint(toc, bb)
     local inner_pad = S(12)
     local max_txt_w = ld.w - (inner_pad * 2)
 
-    local t_lines = splitTitle(toc.book_title, toc.font_title, max_txt_w)
+    -- El corte del título se calcula una sola vez (mientras no cambien el título, el ancho o la fuente)
+    local tkey = tostring(toc.book_title) .. "|" .. tostring(max_txt_w) .. "|" .. tostring(toc.font_title)
+    if toc._lnd_title_key ~= tkey then
+        toc._lnd_title_lines = splitTitle(toc.book_title, toc.font_title, max_txt_w, 3, true)
+        toc._lnd_title_key = tkey
+    end
+    local t_lines = toc._lnd_title_lines
     for _, line in ipairs(t_lines) do
         local tw = TextWidget:new{ text = line, face = toc.font_title, bold = true, fgcolor = Blitbuffer.COLOR_BLACK, max_width = max_txt_w, truncate_with_ellipsis = true }
         tw:paintTo(bb, ld.x + inner_pad, cur_y)
@@ -382,7 +408,7 @@ function TocLandscapeView.paint(toc, bb)
     local rd = toc._lnd_right_dimen
 
     if not toc._tw_pnum_normal then
-        toc._tw_pnum_normal = TextWidget:new{ text = "", face = toc.font_badge, fgcolor = Blitbuffer.COLOR_BLACK }
+        toc._tw_pnum_normal = TextWidget:new{ text = "", face = toc.font_badge, fgcolor = Blitbuffer.COLOR_DARK_GRAY }
         toc._tw_pnum_bold   = TextWidget:new{ text = "", face = toc.font_badge, bold = true, fgcolor = Blitbuffer.COLOR_WHITE }
     end
     if not toc._tw_ch_normal then
@@ -436,6 +462,9 @@ function TocLandscapeView.paint(toc, bb)
 
         if is_act then
             paintRoundRect(bb, row_rect.x, row_rect.y, row_rect.w, row_rect.h, S(8), Blitbuffer.COLOR_BLACK)
+        elseif is_origin_ch then
+            -- Fila de origen: superficie gris clarito (si además es la seleccionada manda el negro)
+            paintRoundRect(bb, row_rect.x, row_rect.y, row_rect.w, row_rect.h, S(8), ORIGIN_ROW_BG)
         end
 
         local disp_p = tostring(entry.page)

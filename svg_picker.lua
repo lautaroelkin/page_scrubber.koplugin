@@ -62,42 +62,30 @@ local C_PLACEHOLDER = Blitbuffer.Color8(0x77)
 
 local function U(n) return Screen:scaleBySize(n) end
 
--- Los tamaños que se piden acá son los de KiKome (13 a 18), pero Page Scrubber dibuja su propio
--- texto bastante más chico (9 a 13 con scaleText). Se traducen a la escala del plugin y se les
--- aplican los mismos ajustes que al resto: "Text size" (small/normal/large) y "UI Scale (%)".
-local TEXT_MAP = { [13] = 10, [14] = 10, [15] = 11, [16] = 12, [17] = 12, [18] = 13 }
-
-local function textOffset()
-    if not G_reader_settings then return 0 end
-    local size = G_reader_settings:readSetting("page_scrubber_text_size")
-    if size == "small" then return -2 end
-    if size == "large" then
-        local eink = (Device.isKindle and Device:isKindle()) or (Device.isKobo and Device:isKobo())
-            or (Device.isEink and Device:isEink())
-        return eink and 4 or 2
-    end
-    return 0
+-- Los tamaños que se piden acá son los de KiKome (13 a 18) y se usan tal cual: Font:getFace ya escala por la
+-- densidad de la pantalla, así que acá NO se escala antes (hacerlo duplicaría el escalado). Lo único que se les
+-- aplica es "UI Scale (%)": es la forma de agrandar o achicar el texto (ya no hay un ajuste de tamaño de texto).
+local function uiScaleFactor()
+    return (G_reader_settings and G_reader_settings:readSetting("page_scrubber_ui_scale")) or 1.0
 end
 
 local function face(size)
-    -- "Automatic": exactamente lo que hace KiKome, Font:getFace(fuente, tamaño). Font:getFace ya
-    -- escala por la densidad de la pantalla, así que acá NO se escala antes (hacerlo duplicaría el
-    -- escalado). Sin la traducción ni el UI Scale; el resto del plugin se comporta como Medium.
-    if G_reader_settings and G_reader_settings:readSetting("page_scrubber_text_size") == "automatic" then
-        return Font:getFace("cfont", size)
-    end
-    local base = TEXT_MAP[size] or math.max(8, math.floor(size * 0.7 + 0.5))
-    local factor = (G_reader_settings and G_reader_settings:readSetting("page_scrubber_ui_scale")) or 1.0
-    local px = math.floor(Screen:scaleBySize(base + textOffset()) * factor + 0.5)
-    return Font:getFace("cfont", math.max(Screen:scaleBySize(7), px))
+    return Font:getFace("cfont", math.max(1, math.floor(size * uiScaleFactor() + 0.5)))
 end
 local function secondaryFace(size)
-    -- "Automatic": igual que face(), Font:getFace ya escala por la densidad de la pantalla, así que no se
-    -- escala antes con U() (el path de la carpeta, el conteo y el aviso de "no hay" salían más grandes).
-    if G_reader_settings and G_reader_settings:readSetting("page_scrubber_text_size") == "automatic" then
-        return Font:getFace("infofont", size)
+    return Font:getFace("infofont", math.max(1, math.floor(size * uiScaleFactor() + 0.5)))
+end
+-- Un título en negrita que entra en `max_w`: se achica de a un punto (17 → 14) antes de cortarlo con "…".
+-- 17 es el tamaño de los títulos de los ajustes; el resto de los textos de los menús usan 16 (como las entradas de
+-- los ajustes) y 14 para lo secundario.
+local function fitTitle(text, max_w)
+    local sizes = { 17, 16, 15, 14 }
+    for _i, sz in ipairs(sizes) do
+        local tw = TextWidget:new{ text = text, face = face(sz), bold = true }
+        if tw:getSize().w <= max_w then return tw end
+        tw:free()
     end
-    return Font:getFace("infofont", U(size))
+    return TextWidget:new{ text = text, face = face(sizes[#sizes]), bold = true, max_width = max_w }
 end
 local function subtitleColor()
     local ok, c = pcall(function() return Blitbuffer.Color8(0x22) end)
@@ -548,9 +536,9 @@ function Picker:cell(item, cell_w, tile)
             dimen = Geom:new{ w = inside_w, h = inside_w }, inner,
         }),
     }
-    local label_h, sub_h = U(22), U(18)
+    local label_h, sub_h = U(24), U(20)
     local label = TextWidget:new{
-        text = item.name, face = face(14), fgcolor = BLACK,
+        text = item.name, face = face(16), fgcolor = BLACK,
         max_width = cell_w - U(8), bold = selected,
     }
     local sub
@@ -558,7 +546,7 @@ function Picker:cell(item, cell_w, tile)
         local count = self:folderCount(item.path)
         if count ~= "" then
             sub = TextWidget:new{
-                text = count, face = secondaryFace(12),
+                text = count, face = secondaryFace(14),
                 fgcolor = subtitleColor(), max_width = cell_w - U(8),
             }
         end
@@ -599,13 +587,11 @@ function Picker:build()
     local label = has_pick and (self.action_label or default_action)
         or (self.none_label or self.action_label or default_action)
     local create, create_w = pill(label, U(40), can and BLACK or C_FIELD, can and WHITE or C_PLACEHOLDER, true)
-    local cancel = TextWidget:new{ text = _("Cancel"), face = face(17) }
+    local cancel = TextWidget:new{ text = _("Cancel"), face = face(16) }
     local side_w = math.max(create_w, cancel:getSize().w) + U(8)
-    local title = TextWidget:new{
-        text = self.title or (self.is_images and _("Choose an image") or _("Choose an icon")),
-        face = face(18), bold = true,
-        max_width = math.max(U(60), content_w - 2 * side_w - gap),
-    }
+    local title = fitTitle(
+        self.title or (self.is_images and _("Choose an image") or _("Choose an icon")),
+        math.max(U(60), content_w - 2 * side_w - gap))
     body[#body + 1] = fixed(content_w, header_h, HorizontalGroup:new{
         align = "center",
         LeftContainer:new{ dimen = Geom:new{ w = side_w, h = header_h }, cancel },
@@ -654,7 +640,7 @@ function Picker:build()
             dimen = Geom:new{ w = grid_w, h = grid_h },
             TextWidget:new{
                 text = self.is_images and _("No folders or images here.") or _("No folders or icons here."),
-                face = secondaryFace(15),
+                face = secondaryFace(16),
                 fgcolor = subtitleColor(), max_width = grid_w,
             },
         }
@@ -803,7 +789,7 @@ end
 -- ps_sheet.lua, ps_toast.lua), copiadas de KiKome igual que este selector: así no se
 -- repite el mismo código de íconos, píldoras y barra de páginas.
 SvgPicker.kit = {
-    _ = _, U = U, face = face, fixed = fixed, tail = tail, pill = pill,
+    _ = _, U = U, face = face, fixed = fixed, tail = tail, pill = pill, fitTitle = fitTitle,
     iconWidget = iconWidget, subtitleColor = subtitleColor, inside = inside,
     pageBar = pageBar, pageBarTarget = pageBarTarget, registerBarDrag = registerBarDrag,
     C_FIELD = C_FIELD, C_PLACEHOLDER = C_PLACEHOLDER,

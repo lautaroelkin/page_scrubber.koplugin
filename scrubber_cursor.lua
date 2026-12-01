@@ -119,7 +119,7 @@ function SelectionCursor.geometry(lines)
     local line_h = averageHeight(lines)
     local r = SelectionCursor.knobRadius(lines)
     local bar_w = math.max(2, math.floor(Screen:scaleBySize(2.2) + 0.5))
-    local halo = math.max(1, math.floor(Screen:scaleBySize(1.5) + 0.5))
+    local halo = 0   -- sin contorno blanco alrededor del cursor (también achica el área que se repinta y la de toque)
     local stem_ext = math.max(1, math.floor(Screen:scaleBySize(1.5) + 0.5))
     -- Cuello: el palito se abre con una curva (filete cóncavo de radio f, tangente al palito y al aro) hasta
     -- tocar el cabezal. dy = distancia del centro del aro al punto donde el palito termina de abrirse.
@@ -194,7 +194,6 @@ local function drawNeck(bb, g, hd, bar_x, dy_screen, up, color, halo)
 end
 
 local function drawCursors(bb, g, dx, dy)
-    local halo = g.halo or 1
     for idx, hd in ipairs({ g.start, g.stop }) do
         local up = idx == 1   -- el cursor de inicio tiene el aro arriba; el de fin, abajo
         local cx = math.floor(hd.x + dx + 0.5)
@@ -202,11 +201,6 @@ local function drawCursors(bb, g, dx, dy)
         local bar_x = math.floor(hd.x + dx - g.bar_w / 2 + 0.5)
         local bar_y = math.floor(hd.top + dy)
         local bar_h = math.max(1, math.floor(hd.bottom - hd.top))
-
-        -- Halo blanco de separación sobre texto o resaltados invertidos en E-ink
-        bb:paintRect(bar_x - halo, bar_y, g.bar_w + halo * 2, bar_h, Blitbuffer.COLOR_WHITE)
-        bb:paintCircle(cx, cy, g.r + halo, Blitbuffer.COLOR_WHITE)
-        drawNeck(bb, g, hd, bar_x, dy, up, Blitbuffer.COLOR_WHITE, halo)
 
         -- Barra vertical, cabezal sólido (estilo pin Apple / Kindle) y la curva que los une
         bb:paintRect(bar_x, bar_y, g.bar_w, bar_h, Blitbuffer.COLOR_BLACK)
