@@ -1487,3 +1487,67 @@ msgstr "may"
 msgctxt "abbreviated date"
 msgid "{month} {day}, {year}"
 msgstr "{day} {month} {year}"
+
+msgid "Change dogear"
+msgstr "Cambiar dogear"
+
+msgid "Design"
+msgstr "Diseño"
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "Top margin"
+msgstr "Margen superior"
+
+msgid "Right margin"
+msgstr "Margen derecho"
+
+msgid "Default (KOReader)"
+msgstr "Predeterminado (KOReader)"
+
+
+msgid "Bookmark size. 1.0 is the original."
+msgstr "Tamaño del bookmark. 1.0 es el original."
+
+msgid "Distance from the right edge."
+msgstr "Distancia desde el borde derecho."
+
+msgid "Bookmark look. Tap + to add your own SVG."
+msgstr "Aspecto del bookmark. Toca + para sumar tu propio SVG."
+
+msgid "Choose a bookmark icon"
+msgstr "Elige un ícono para el bookmark"
+
+msgid "Choose an SVG"
+msgstr "Elegir un SVG"
+
+msgid "Solid"
+msgstr "Relleno"
+
+msgid "Folded"
+msgstr "Doblado"
+
+msgid "Ribbon"
+msgstr "Cinta"
+
+msgid "Award"
+msgstr "Premio"
+
+msgid "Pin"
+msgstr "Pin"
+
+msgid "Clip"
+msgstr "Clip"
+
+msgid "Star"
+msgstr "Estrella"
+
+msgid "Reset bookmark"
+msgstr "Restablecer bookmark"
+
+msgid "Design, size and margins will go back to the original bookmark."
+msgstr "El diseño, el tamaño y los márgenes vuelven al bookmark original."
+
+msgid "Distance from the top edge. Negative values move it up."
+msgstr "Distancia desde el borde de arriba. Los valores negativos lo suben."

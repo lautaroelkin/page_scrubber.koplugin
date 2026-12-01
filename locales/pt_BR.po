@@ -1393,3 +1393,162 @@ msgstr "mai"
 msgctxt "abbreviated date"
 msgid "{month} {day}, {year}"
 msgstr "{day} {month} {year}"
+
+msgid "Rotate"
+msgstr "Girar"
+
+msgid "Columns"
+msgstr "Colunas"
+
+msgid "Page view"
+msgstr "Visualização de página"
+
+msgid "was"
+msgstr "antes"
+
+msgid "Space added around the page after the crop and zoom are applied."
+msgstr "Espaço adicionado ao redor da página depois de aplicados o corte e o zoom."
+
+msgid "Rotates tilted scanned pages, up to the selected angle."
+msgstr "Endireita páginas escaneadas inclinadas, até o ângulo escolhido."
+
+msgid "Higher values make the text darker and the page background cleaner."
+msgstr "Valores mais altos escurecem o texto e deixam o fundo da página mais limpo."
+
+msgid "Lower values fade the colors, higher values make them stronger."
+msgstr "Valores baixos desbotam as cores; valores altos as intensificam."
+
+msgid "Pixels lighter than this level are turned white. Lower values give a whiter background."
+msgstr "Os pixels mais claros que este nível viram branco. Com valores baixos, o fundo fica mais branco."
+
+msgid "Fixed zoom applied to the page when Fit zoom to is set to manual."
+msgstr "Zoom fixo aplicado à página quando Ajustar zoom a está em manual."
+
+msgid "How many columns or rows the page is split into."
+msgstr "Em quantas colunas ou linhas a página é dividida."
+
+msgid "Order in which the view moves across the page when you turn pages."
+msgstr "Ordem em que a visualização percorre a página ao virar as páginas."
+
+msgid "Cuts the blank margins of the original page."
+msgstr "Corta as margens em branco da página original."
+
+msgid "How the page is resized to fit the screen."
+msgstr "Como o tamanho da página é ajustado à tela."
+
+msgid "Which side of the page is fitted to the screen."
+msgstr "Qual lado da página é ajustado à tela."
+
+msgid "Keeps the original margins of the page."
+msgstr "Mantém as margens originais da página."
+
+msgid "Finds the content area by itself and trims the blank margins."
+msgstr "Encontra a área de conteúdo sozinho e corta as margens em branco."
+
+msgid "Finds the content by itself inside an area you mark once. The menu hides while you mark it."
+msgstr "Encontra o conteúdo sozinho dentro de uma área que você marca uma vez. O menu fica oculto enquanto você a marca."
+
+msgid "You mark the area to keep yourself. The menu hides while you do it and comes back after."
+msgstr "Você mesmo marca a área a ser mantida. O menu fica oculto enquanto você faz isso e volta depois."
+
+msgid "Fits the whole page on the screen."
+msgstr "Ajusta a página inteira à tela."
+
+msgid "Fits the page content and ignores the blank margins."
+msgstr "Ajusta o conteúdo da página e ignora as margens em branco."
+
+msgid "Splits the page into columns and shows one at a time."
+msgstr "Divide a página em colunas e mostra uma por vez."
+
+msgid "Splits the page into rows and shows one at a time."
+msgstr "Divide a página em linhas e mostra uma por vez."
+
+msgid "Uses a fixed zoom factor that you choose."
+msgstr "Usa um nível de zoom fixo que você escolhe."
+
+msgid "The whole page is visible."
+msgstr "A página inteira fica visível."
+
+msgid "Fits the page width; you scroll vertically."
+msgstr "Ajusta a largura da página; você rola na vertical."
+
+msgid "Fits the page height; you scroll horizontally."
+msgstr "Ajusta a altura da página; você rola na horizontal."
+
+msgid "You mark the area. The menu hides meanwhile."
+msgstr "Você marca a área. O menu fica oculto enquanto isso."
+
+msgid "Uses the stylesheet included in the book."
+msgstr "Usa a folha de estilo incluída no livro."
+
+msgid "Uses the fonts included in the book."
+msgstr "Usa as fontes incluídas no livro."
+
+msgid "Quality used when scaling images."
+msgstr "Qualidade usada ao redimensionar as imagens."
+
+msgid "All"
+msgstr "Tudo"
+
+msgid "Change dogear"
+msgstr "Alterar dogear"
+
+msgid "Design"
+msgstr "Design"
+
+msgid "Size"
+msgstr "Tamanho"
+
+msgid "Top margin"
+msgstr "Margem superior"
+
+msgid "Right margin"
+msgstr "Margem direita"
+
+msgid "Default (KOReader)"
+msgstr "Padrão (KOReader)"
+
+msgid "Bookmark size. 1.0 is the original."
+msgstr "Tamanho do marcador. 1.0 é o original."
+
+msgid "Distance from the right edge."
+msgstr "Distância da borda direita."
+
+msgid "Bookmark look. Tap + to add your own SVG."
+msgstr "Aparência do marcador. Toque em + para adicionar seu SVG."
+
+msgid "Choose a bookmark icon"
+msgstr "Escolha um ícone para o marcador"
+
+msgid "Choose an SVG"
+msgstr "Escolher um SVG"
+
+msgid "Solid"
+msgstr "Preenchido"
+
+msgid "Folded"
+msgstr "Dobrado"
+
+msgid "Ribbon"
+msgstr "Fita"
+
+msgid "Award"
+msgstr "Prêmio"
+
+msgid "Pin"
+msgstr "Pin"
+
+msgid "Clip"
+msgstr "Clipe"
+
+msgid "Star"
+msgstr "Estrela"
+
+msgid "Reset bookmark"
+msgstr "Redefinir marcador"
+
+msgid "Design, size and margins will go back to the original bookmark."
+msgstr "O design, o tamanho e as margens voltam ao marcador original."
+
+msgid "Distance from the top edge. Negative values move it up."
+msgstr "Distância da borda superior. Valores negativos o sobem."
