@@ -1335,6 +1335,29 @@ function FloatingDictionaryPopup.withRestoredSelection(self_obj, fn)
     return ok, err
 end
 
+-- Botón "Search" del diccionario y del selection menu: si el buscador propio del plugin está activado
+-- (Settings > Reading Pop-Ups > Search, el mismo del Quick Menu), abre su caja con el texto ya escrito.
+-- Devuelve true si lo manejó; false si está apagado o no se pudo: ahí queda la búsqueda de KOReader de siempre.
+function FloatingDictionaryPopup.openCustomSearch(ui, text)
+    local ok_mod, Results = pcall(require, "ps_search_results")
+    if not (ok_mod and type(Results) == "table" and Results.enabled()) then return false end
+    local search = ui and ui.search
+    if not (search and type(search.onShowFulltextSearchInput) == "function") then return false end
+    pcall(Results.install, search)   -- (idempotente: parchea la instancia una sola vez)
+    local query = text
+    local ok_u, util = pcall(require, "util")
+    if type(query) == "string" and ok_u and util and util.cleanupSelectedText then
+        query = util.cleanupSelectedText(query)
+    end
+    if type(query) ~= "string" or query == "" then query = nil end
+    return (pcall(function() search:onShowFulltextSearchInput(query) end))
+end
+
+function FloatingDictionaryPopup.customSearchEnabled()
+    local ok_mod, Results = pcall(require, "ps_search_results")
+    return ok_mod and type(Results) == "table" and Results.enabled() and true or false
+end
+
 function FloatingDictionaryPopup:init()
     self.dialog = self.dialog or self
     local screen_width = Screen:getWidth()
@@ -2243,7 +2266,19 @@ function FloatingActionMenu:init()
             self._plus_btn_index = idx
             cb = function() self:toggleMore() end
         elseif spec.external_callback then
-            cb = function() pcall(spec.external_callback) end
+            cb = function()
+                -- Igual que en el popup del diccionario: el menú se cierra ANTES de correr el plugin (X-Ray abre
+                -- su propia pantalla encima; si el menú seguía abierto, reaparecía al terminar de usar X-Ray).
+                local hl = self.highlight_obj
+                UIManager:close(self)
+                -- el cierre puede borrar la selección: se la restauramos a X-Ray mientras corre su callback
+                FloatingDictionaryPopup.withRestoredSelection(self, spec.external_callback)
+                -- y se limpia el resaltado temporal (en el próximo tick, cuando X-Ray ya leyó la selección)
+                -- para que no quede la selección dibujada en la página
+                if hl and hl.clear then
+                    UIManager:nextTick(function() pcall(function() hl:clear() end) end)
+                end
+            end
         elseif spec.ext_btn then
             cb = function() self:invokeExternalButton(spec.ext_btn) end
         elseif spec.row1 then
@@ -2466,6 +2501,10 @@ function FloatingActionMenu:invokeRow1Action(act)
         self:invokeNative("adjust")
         return
     end
+    if act == "search" and FloatingDictionaryPopup.customSearchEnabled() then
+        self:invokeNative("search")   -- buscador propio (igual que en el diccionario)
+        return
+    end
     local nb = self._native_buttons and self._native_buttons[act]
     if nb and type(nb.callback) == "function" then
         UIManager:close(self)
@@ -2673,6 +2712,8 @@ function FloatingActionMenu:buildMoreCard()
                 local act = spec.action
                 if act == "select" then
                     self:invokeNative("adjust")
+                elseif act == "search" and FloatingDictionaryPopup.customSearchEnabled() then
+                    self:invokeNative("search")   -- buscador propio (igual que en el diccionario)
                 elseif native_buttons[act] and type(native_buttons[act].callback) == "function" then
                     UIManager:close(self)
                     pcall(native_buttons[act].callback, hl, self.annotation_index)
@@ -3244,7 +3285,10 @@ local function invokeAction(self_obj, action_name)
                 self_obj.plugin.ui:handleEvent(Event:new("LookupWikipedia", text))
             elseif action_name == "search" then
                 -- Same as wiki: hl:onHighlightSearch() needs hl.selected_text, already cleared.
-                if self_obj.plugin.ui.search and self_obj.plugin.ui.search.searchText then self_obj.plugin.ui.search:searchText(text)
+                -- Con el buscador propio activado va a la caja del Quick Menu (con el texto escrito)
+                if FloatingDictionaryPopup.openCustomSearch(self_obj.plugin and self_obj.plugin.ui, text) then
+                    -- listo: lo abrió el buscador propio
+                elseif self_obj.plugin.ui.search and self_obj.plugin.ui.search.searchText then self_obj.plugin.ui.search:searchText(text)
                 elseif self_obj.plugin.ui.search then self_obj.plugin.ui.search:onShowFulltextSearchInput(text)
                 else self_obj.plugin.ui:handleEvent(Event:new("ShowFulltextSearchInput", text)) end
             elseif action_name == "dict" then
