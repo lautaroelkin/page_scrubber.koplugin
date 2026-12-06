@@ -516,8 +516,8 @@ msgstr "Ripristina"
 msgid "Could not restore the settings."
 msgstr "Impossibile ripristinare le impostazioni."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
-msgstr "Svuotare la cache delle immagini? La scheda Immagini scansionerà di nuovo i tuoi libri la prossima volta che la aprirai. Le tue immagini preferite verranno mantenute."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
+msgstr "Svuotare la cache delle immagini? La scheda Immagini scansionerà di nuovo i tuoi libri la prossima volta che la aprirai. Le tue immagini fissate verranno mantenute."
 
 msgid "Clear"
 msgstr "Svuota"

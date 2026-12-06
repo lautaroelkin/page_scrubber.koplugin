@@ -502,7 +502,7 @@ msgstr "Geri yükle"
 msgid "Could not restore the settings."
 msgstr "Ayarlar geri yüklenemedi."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
 msgstr "Görüntü önbelleği temizlensin mi? Resimler sekmesi, bir dahaki sefere açtığınızda kitaplarınızı tekrar tarayacaktır. Favori resimleriniz saklanır."
 
 msgid "Clear"

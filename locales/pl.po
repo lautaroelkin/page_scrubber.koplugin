@@ -525,7 +525,7 @@ msgstr "Przywróć"
 msgid "Could not restore the settings."
 msgstr "Nie udało się przywrócić ustawień."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
 msgstr "Wyczyścić pamięć podręczną obrazów? Zakładka Obrazy ponownie przeskanuje Twoje książki przy następnym otwarciu. Twoje ulubione obrazy zostaną zachowane."
 
 msgid "Clear"

@@ -121,6 +121,9 @@ msgstr "Capítulo"
 msgid "Reading Pop-Ups"
 msgstr "Pop-ups de lectura"
 
+msgid "Reading Menus"
+msgstr "Menús de lectura"
+
 msgid "Scrubber Dictionary"
 msgstr "Diccionario del Scrubber"
 
@@ -513,8 +516,8 @@ msgstr "Restaurar"
 msgid "Could not restore the settings."
 msgstr "No se pudieron restaurar los ajustes."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
-msgstr "¿Borrar la caché de imágenes? La pestaña de Imágenes volverá a escanear tus libros la próxima vez. Tus imágenes favoritas se conservan."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
+msgstr "¿Borrar la caché de imágenes? La pestaña de Imágenes volverá a escanear tus libros la próxima vez. Tus imágenes con pin se conservan."
 
 msgid "Clear"
 msgstr "Borrar"
@@ -1053,6 +1056,9 @@ msgstr "Menú al tocar un highlight"
 msgid "Notes menu"
 msgstr "Menú de notas"
 
+msgid "Text search"
+msgstr "Búsqueda de texto"
+
 msgid "Menu notes"
 msgstr "Menú para escribir notas"
 
@@ -1212,8 +1218,8 @@ msgstr "Imágenes"
 msgid "Image folders"
 msgstr "Carpetas de imágenes"
 
-msgid "Favorites"
-msgstr "Favoritas"
+msgid "Pinned"
+msgstr "Con pin"
 
 msgid "General"
 msgstr "Generales"
@@ -1551,3 +1557,60 @@ msgstr "El diseño, el tamaño y los márgenes vuelven al bookmark original."
 
 msgid "Distance from the top edge. Negative values move it up."
 msgstr "Distancia desde el borde de arriba. Los valores negativos lo suben."
+
+msgid "Pin Browser"
+msgstr "Pin Browser"
+
+msgid "Page Scrubber: Pin Browser"
+msgstr "Page Scrubber: Pin Browser"
+
+msgid "Go to page"
+msgstr "Ir a la página"
+
+msgid "Here"
+msgstr "Aquí"
+
+msgid "Image"
+msgstr "Imagen"
+
+msgid "No bookmarks yet"
+msgstr "Todavía no hay bookmarks"
+
+msgid "No pinned images yet"
+msgstr "Todavía no hay imágenes con pin"
+
+msgid "Tap the top corner of a page to bookmark it."
+msgstr "Tocá la esquina de arriba de una página para marcarla."
+
+msgid "Images you pin appear here."
+msgstr "Las imágenes a las que les pongas un pin aparecen acá."
+
+msgid "Could not load this image."
+msgstr "No se pudo cargar esta imagen."
+
+msgid "Loading…"
+msgstr "Cargando…"
+
+msgid "Remove this bookmark?"
+msgstr "¿Quitar este bookmark?"
+
+msgid "Remove pin from this image?"
+msgstr "¿Quitar pin de la imagen?"
+
+msgid "Image bookmarked"
+msgstr "Imagen marcada"
+
+msgid "Bookmark removed"
+msgstr "Bookmark quitado"
+
+msgid "Nothing pinned yet"
+msgstr "Todavía no hay nada con pin"
+
+msgid "Bookmarks and pinned images appear here."
+msgstr "Los bookmarks y las imágenes con pin aparecen acá."
+
+msgid "Remove pin"
+msgstr "Quitar pin"
+
+msgid "Remove bookmark"
+msgstr "Eliminar bookmark"

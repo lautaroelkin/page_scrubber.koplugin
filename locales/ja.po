@@ -522,7 +522,7 @@ msgstr "復元"
 msgid "Could not restore the settings."
 msgstr "設定を復元できませんでした。"
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
 msgstr "画像キャッシュをクリアしますか？次に開いたときに画像タブが本を再スキャンします。お気に入りの画像は保持されます。"
 
 msgid "Clear"

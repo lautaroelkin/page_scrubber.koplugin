@@ -503,7 +503,7 @@ msgstr "Відновити"
 msgid "Could not restore the settings."
 msgstr "Не вдалося відновити налаштування."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
 msgstr "Очистити кеш зображень? Вкладка Зображення знову просканує ваші книги під час наступного відкриття. Ваші улюблені зображення збережуться."
 
 msgid "Clear"

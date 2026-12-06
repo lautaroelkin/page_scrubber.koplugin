@@ -516,7 +516,7 @@ msgstr "恢复"
 msgid "Could not restore the settings."
 msgstr "无法恢复设置。"
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
 msgstr "是否清除图片缓存？下次打开时图片标签页会再次扫描您的书籍。您的收藏图片将被保留。"
 
 msgid "Clear"

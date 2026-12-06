@@ -444,8 +444,8 @@ msgstr "Restaurar"
 msgid "Could not restore the settings."
 msgstr "Não foi possível restaurar as configurações."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
-msgstr "Limpar o cache de imagens? A aba Imagens verificará seus livros novamente na próxima vez que você a abrir. Suas imagens favoritas são mantidas."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
+msgstr "Limpar o cache de imagens? A aba Imagens verificará seus livros novamente na próxima vez que você a abrir. Suas imagens fixadas são mantidas."
 
 msgid "Clear"
 msgstr "Limpar"
@@ -1179,8 +1179,8 @@ msgstr "Destaques"
 msgid "Show"
 msgstr "Mostrar"
 
-msgid "Favorites"
-msgstr "Favoritas"
+msgid "Pinned"
+msgstr "Fixadas"
 
 msgid "General"
 msgstr "Gerais"
@@ -1552,3 +1552,108 @@ msgstr "O design, o tamanho e as margens voltam ao marcador original."
 
 msgid "Distance from the top edge. Negative values move it up."
 msgstr "Distância da borda superior. Valores negativos o sobem."
+
+msgid "Bookmark removed"
+msgstr "Marcador removido"
+
+msgid "Could not load this image."
+msgstr "Não foi possível carregar esta imagem."
+
+msgid "Device"
+msgstr "Dispositivo"
+
+msgid "Fixed layout documents (pdf, djvu, pics…)"
+msgstr "Documentos de layout fixo (pdf, djvu, imagens…)"
+
+msgid "Here"
+msgstr "Aqui"
+
+msgid "Image"
+msgstr "Imagem"
+
+msgid "Image bookmarked"
+msgstr "Imagem marcada"
+
+msgid "Images you pin appear here."
+msgstr "As imagens com pin aparecem aqui."
+
+msgid "Bookmarks and pinned images appear here."
+msgstr "Os marcadores e as imagens com pin aparecem aqui."
+
+msgid "No bookmarks yet"
+msgstr "Ainda não há marcadores"
+
+msgid "No pinned images yet"
+msgstr "Ainda não há imagens com pin"
+
+msgid "Nothing pinned yet"
+msgstr "Ainda não há nada com pin"
+
+msgid "Go to page"
+msgstr "Ir para a página"
+
+msgid "Page Scrubber: Pin Browser"
+msgstr "Page Scrubber: Pin Browser"
+
+msgid "Pin Browser"
+msgstr "Pin Browser"
+
+msgid "Reader"
+msgstr "Leitor"
+
+msgid "Reading Menus"
+msgstr "Menus de leitura"
+
+msgid "Reflowable documents (epub, fb2, txt…)"
+msgstr "Documentos com refluxo (epub, fb2, txt…)"
+
+msgid "Remove bookmark"
+msgstr "Remover marcador"
+
+msgid "Remove pin"
+msgstr "Remover pin"
+
+msgid "Remove pin from this image?"
+msgstr "Remover o pin desta imagem?"
+
+msgid "Remove this bookmark?"
+msgstr "Remover este marcador?"
+
+msgid "Text search"
+msgstr "Pesquisa de texto"
+
+msgid "Loading…"
+msgstr "Carregando…"
+
+msgid "Screen and lights"
+msgstr "Tela e luzes"
+
+msgid "Tap the top corner of a page to bookmark it."
+msgstr "Toque no canto superior de uma página para marcá-la."
+
+msgid "Disable font replacement"
+msgstr "Desativar substituição de fonte"
+
+msgid "Enable font replacement"
+msgstr "Ativar substituição de fonte"
+
+msgid "Restart to apply the change"
+msgstr "É necessário reiniciar para aplicar a alteração"
+
+msgid "Restart to apply the UI font change"
+msgstr "É necessário reiniciar para aplicar a fonte do sistema"
+
+msgid "UI font: %1"
+msgstr "Fonte do sistema: %1"
+
+msgid "UI font: [Disabled by ZenOS]"
+msgstr "Fonte do sistema: [Desativada pelo ZenOS]"
+
+msgid "UI font: [Disabled]"
+msgstr "Fonte do sistema: [Desativada]"
+
+msgid "UI font: [Managed by SimpleUI]"
+msgstr "Fonte do sistema: [Gerenciada pelo SimpleUI]"
+
+msgid "UI font: [Select a font]"
+msgstr "Fonte do sistema: [Escolher uma fonte]"

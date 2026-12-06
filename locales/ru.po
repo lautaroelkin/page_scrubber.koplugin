@@ -542,7 +542,7 @@ msgstr "Восстановить"
 msgid "Could not restore the settings."
 msgstr "Не удалось восстановить настройки."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
 msgstr "Очистить кэш изображений? Вкладка Изображения снова отсканирует ваши книги при следующем открытии. Избранные изображения сохранятся."
 
 msgid "Clear"

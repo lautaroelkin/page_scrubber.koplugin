@@ -509,7 +509,7 @@ msgstr "पुनर्स्थापित करें"
 msgid "Could not restore the settings."
 msgstr "सेटिंग्स पुनर्स्थापित नहीं की जा सकीं।"
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
 msgstr "क्या इमेज कैश साफ़ करें? अगली बार जब आप इसे खोलेंगे तो छवियाँ टैब आपकी पुस्तकों को फिर से स्कैन करेगा। आपकी पसंदीदा छवियाँ रखी जाती हैं।"
 
 msgid "Clear"

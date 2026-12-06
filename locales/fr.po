@@ -516,8 +516,8 @@ msgstr "Restaurer"
 msgid "Could not restore the settings."
 msgstr "Impossible de restaurer les paramètres."
 
-msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."
-msgstr "Vider le cache des images ? L'onglet Images analysera à nouveau vos livres à la prochaine ouverture. Vos images favorites sont conservées."
+msgid "Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."
+msgstr "Vider le cache des images ? L'onglet Images analysera à nouveau vos livres à la prochaine ouverture. Vos images épinglées sont conservées."
 
 msgid "Clear"
 msgstr "Vider"
