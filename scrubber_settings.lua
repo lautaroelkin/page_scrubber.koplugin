@@ -839,6 +839,7 @@ local SWIPE_UP_CHOICES = {
     { val = "toc_expanded",  text = function() return _("Index (Table of Content)") end },
     { val = "grid_six",      text = function() return _("Multi-Grid") end },
     { val = "quick_menu",    text = function() return _("Quick Menu") end },
+    { val = "pins",          text = function() return _("Pin Browser") end },
 }
 
 function ScrubberSettings:swipeUpLabel()
@@ -1279,27 +1280,12 @@ function ScrubberSettings:getPageDefinition(page_id)
                     value = dict_on and _("On") or _("Off"),
                 },
                 {
-                    text = _("Selection menu"),
+                    -- Selection menu y Notes menu juntos, cada uno como sección con su nombre de antes
+                    text = _("Reading Menus"),
                     icon = "crop.svg",
                     kind = "submenu",
-                    target = "popups_sel",
-                    value = sel_on and _("On") or _("Off"),
-                },
-                {
-                    text = _("Notes menu"),
-                    icon = "notebook-pen.svg",
-                    kind = "submenu",
-                    target = "popups_notes",
-                    value = notes_on and _("On") or _("Off"),
-                },
-                {
-                    -- La caja y la lista de resultados del buscador de texto, con el diseño del plugin
-                    -- (ps_search_prompt.lua / ps_search_results.lua). Apagado: la búsqueda de KOReader tal cual.
-                    text = _("Search"),
-                    icon = "search.svg",
-                    kind = "toggle",
-                    setting = "page_scrubber_custom_search",
-                    default = true,
+                    target = "popups_reading",
+                    value = (sel_on or notes_on) and _("On") or _("Off"),
                 },
                 {
                     section = _("Swipe up"),
@@ -1352,13 +1338,15 @@ function ScrubberSettings:getPageDefinition(page_id)
             }
         }
 
-    elseif page_id == "popups_sel" then
+    elseif page_id == "popups_reading" then
         local sel_enabled = self:readSetting("page_scrubber_selection_menu_enabled", false)
 
         return {
-            title = _("Selection menu"),
+            title = _("Reading Menus"),
             items = {
+                -- ── Selection menu ──
                 {
+                    section = _("Selection menu"),
                     text = _("Scrubber Selection Menu"),
                     icon = "crop.svg",
                     kind = "toggle",
@@ -1389,14 +1377,9 @@ function ScrubberSettings:getPageDefinition(page_id)
                     target = "sel_buttons",
                     disabled = not sel_enabled,
                 },
-            }
-        }
-
-    elseif page_id == "popups_notes" then
-        return {
-            title = _("Notes menu"),
-            items = {
+                -- ── Notes menu ──
                 {
+                    section = _("Notes menu"),
                     text = _("Menu on highlight tap"),
                     icon = "droplet.svg",
                     kind = "toggle",
@@ -1406,11 +1389,22 @@ function ScrubberSettings:getPageDefinition(page_id)
                 },
                 {
                     text = _("Menu notes"),
-                    icon = "notebook-pen.svg",
+                    icon = "notepad-text.svg",
                     kind = "toggle",
                     setting = "page_scrubber_notes_menu",
                     read_func = function() return self:notesMenuValue("page_scrubber_notes_menu") end,
                     on_change = function(new_val) self:saveSetting("page_scrubber_notes_menu", new_val) end,
+                },
+                -- ── Text search ──
+                {
+                    -- La caja y la lista de resultados del buscador de texto, con el diseño del plugin
+                    -- (ps_search_prompt.lua / ps_search_results.lua). Apagado: la búsqueda de KOReader tal cual.
+                    section = _("Text search"),
+                    text = _("Search"),
+                    icon = "search.svg",
+                    kind = "toggle",
+                    setting = "page_scrubber_custom_search",
+                    default = true,
                 },
             }
         }
@@ -1800,7 +1794,7 @@ end
 
 function ScrubberSettings:calculateGlobalCardWidth()
     local sw = Screen:getWidth()
-    local pages = { "main", "layout", "appearance", "quick_menu", "quick_menu_start_tab", "favorite_fonts", "choose_wallpaper", "title_bg", "rounded_style", "popups", "swipe_up", "dict_buttons", "dict_text_size", "sel_buttons", "sel_pos", "sel_size", "review", "advanced", "scrubber_actions", "actions_launcher" }
+    local pages = { "main", "layout", "appearance", "quick_menu", "quick_menu_start_tab", "favorite_fonts", "choose_wallpaper", "title_bg", "rounded_style", "popups", "popups_reading", "swipe_up", "dict_buttons", "dict_text_size", "sel_buttons", "sel_pos", "sel_size", "review", "advanced", "scrubber_actions", "actions_launcher" }
     local max_item_w = 0
 
     for _i, pid in ipairs(pages) do
@@ -4071,7 +4065,7 @@ end
 
 function ScrubberSettings:confirmClearImageCache()
     UIManager:show(ConfirmBox:new{
-        text = _("Clear the image cache? The Images tab will scan your books again the next time you open it. Your favorite images are kept."),
+        text = _("Clear the image cache? The Images tab will scan your books again the next time you open it. Your pinned images are kept."),
         ok_text = _("Clear"),
         ok_callback = function()
             local ok = pcall(function()

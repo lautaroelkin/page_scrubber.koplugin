@@ -31,6 +31,7 @@ API (todas reciben `ui`, el ReaderUI de KOReader):
                                                             es de color, lado mayor <= max_side) | nil. Se decodifica UNA
                                                             vez por imagen y de ahi salen el panel y el zoom.
     ImageScanner.fitFrom(src, max_w, max_h, max_upscale) -> copia nueva de `src` ajustada al recuadro (NO libera `src`)
+    ImageScanner.blitImage(bb, img, dx, dy, sx, sy, w, h) -> pinta la imagen (en modo oscuro: blitFrom + invertRect, como ImageWidget; sin negativo)
 
 Quien recibe un BlitBuffer es responsable de liberarlo (bb:free()).
 Nada de esto lanza errores: si algo no esta disponible en la version de KOReader, devuelve nil.
@@ -786,6 +787,29 @@ function ImageScanner.decodeSource(ui, item, max_side)
 end
 
 -- Copia nueva de `src` ajustada a max_w x max_h (sin agrandar mas de max_upscale). No toca `src`.
+-- Pinta una imagen decodificada sobre `bb`. En modo oscuro KOReader invierte la pantalla ENTERA al final: las
+-- páginas ya salen bien (son texto negro sobre blanco), pero una foto pintada tal cual se ve en negativo. Por eso
+-- en modo oscuro se la invierte una vez más y, con la inversión de la pantalla, vuelve a sus colores originales.
+-- Se hace EXACTAMENTE como ImageWidget con original_in_nightmode (la técnica que usa Glimpse, que pinta con
+-- ImageWidget): se pinta normal con blitFrom y después se invierte ese rectángulo con invertRect. Antes se usaba
+-- invertblitFrom, que en Android (donde el blitter en C no mira las banderas de inversión) se llama con tipos de
+-- buffer distintos y hacía caer KOReader apenas aparecía una imagen en modo oscuro.
+-- Misma firma que Blitbuffer:blitFrom.
+function ImageScanner.blitImage(bb, img, dest_x, dest_y, off_x, off_y, w, h)
+    bb:blitFrom(img, dest_x, dest_y, off_x, off_y, w, h)
+    local night = false
+    local okD, Device = pcall(require, "device")
+    if okD and Device and Device.screen and Device.screen.night_mode then night = true end
+    if night then
+        -- el rectángulo realmente pintado (blitFrom recorta a lo que tiene la imagen)
+        local rw = math.min(w or img:getWidth(), img:getWidth() - (off_x or 0))
+        local rh = math.min(h or img:getHeight(), img:getHeight() - (off_y or 0))
+        if rw > 0 and rh > 0 then
+            pcall(bb.invertRect, bb, dest_x, dest_y, rw, rh)
+        end
+    end
+end
+
 function ImageScanner.fitFrom(src, max_w, max_h, max_upscale)
     if not src or max_w < 1 or max_h < 1 then return nil end
     local iw, ih = src:getWidth(), src:getHeight()

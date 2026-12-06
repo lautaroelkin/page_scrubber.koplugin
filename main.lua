@@ -58,6 +58,7 @@ local SWIPE_UP_EVENTS = {
     toc_expanded  = "PageScrubberTocExpanded",
     grid_six      = "PageScrubberMultiGrid",
     quick_menu    = "PageScrubberQuickMenu",
+    pins          = "PageScrubberPins",
 }
 
 local swipe_up_patched = false
@@ -98,7 +99,8 @@ function PageScrubberPlugin:init()
     Dispatcher:registerAction("page_scrubber_toc_expanded_action", { category = "none", event = "PageScrubberTocExpanded", title = _("Page Scrubber: Index (Table of Content)"), reader = true })
     Dispatcher:registerAction("page_scrubber_toggle_rtl_action", { category = "none", event = "PageScrubberToggleRTL", title = _("Page Scrubber: Toggle RTL"), reader = true })
     Dispatcher:registerAction("page_scrubber_study_action", { category = "none", event = "PageScrubberStudy", title = _("Page Scrubber: Study"), reader = true })
-    Dispatcher:registerAction("page_scrubber_quick_menu_action", { category = "none", event = "PageScrubberQuickMenu", title = _("Page Scrubber: Quick Menu"), reader = true, separator = true })
+    Dispatcher:registerAction("page_scrubber_quick_menu_action", { category = "none", event = "PageScrubberQuickMenu", title = _("Page Scrubber: Quick Menu"), reader = true })
+    Dispatcher:registerAction("page_scrubber_pins_action", { category = "none", event = "PageScrubberPins", title = _("Page Scrubber: Pin Browser"), reader = true, separator = true })
 
     if self.ui.menu then self.ui.menu:registerToMainMenu(self) end
 
@@ -106,6 +108,15 @@ function PageScrubberPlugin:init()
     local ok_fdict, FloatingDict = pcall(require, "floating_dict")
     if ok_fdict and FloatingDict and type(FloatingDict.init) == "function" then
         pcall(function() FloatingDict:init(self.ui) end)
+    end
+
+    -- Mantener apretado una imagen en el libro: cartel con "bookmark" (favorito de imagen) y "expandir"
+    local ok_ih, ImageHold = pcall(require, "image_hold")
+    if ok_ih and ImageHold and type(ImageHold.install) == "function" then
+        local okI, errI = pcall(ImageHold.install)
+        if not okI then require("logger").warn("page_scrubber: image_hold.install falló:", errI) end
+    else
+        require("logger").warn("page_scrubber: no cargó image_hold:", ImageHold)
     end
 
     -- Bridge eliminado: las recargas destructivas de documento ya no son necesarias
@@ -276,6 +287,23 @@ function ReaderUI:onPageScrubberQuickMenu()
     end)
 end
 
+-- Pins: hoja con las páginas marcadas y las imágenes favoritas (ver pins_view.lua)
+function ReaderUI:onPageScrubberPins()
+    if ScrubberState.rotating then return true end
+    local ui = self
+    if not ui.document then return end
+    UIManager:nextTick(function()
+        if not ui or not ui.document then return end
+        local ok, Pins = pcall(require, "pins_view")
+        if ok and Pins and Pins.open then
+            Pins.open(ui)
+        else
+            require("logger").warn("page_scrubber: no se pudo cargar pins_view:", Pins)
+        end
+    end)
+    return true
+end
+
 function PageScrubberPlugin:addToMainMenu(menu_items)
     local my_menu = { 
         text = "Page Scrubber", 
@@ -298,6 +326,7 @@ function PageScrubberPlugin:addToMainMenu(menu_items)
             { text = _("Page Scrubber: Menu (Highlights)"), callback = function() self.ui:onPageScrubberMenuHL() end },
             { text = _("Page Scrubber: Index"), callback = function() self.ui:onPageScrubberToc() end },
             { text = _("Page Scrubber: Index (Table of Content)"), callback = function() self.ui:onPageScrubberTocExpanded() end },
+            { text = _("Page Scrubber: Pin Browser"), callback = function() self.ui:onPageScrubberPins() end },
         }
     }
     

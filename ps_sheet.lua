@@ -17,6 +17,10 @@
           },
       }
 
+      -- Una acción en el encabezado (a la derecha del título, subrayada, que no es una opción):
+      Sheet.options{ title = "Filter", rows = {...},
+          header_action = { label = "Go back to original page", on_tap = function() end } }
+
       Sheet.confirm{                         -- una pregunta
           title = "Remove button", message = "Remove it from the selection menu?",
           confirm_text = "Remove", on_confirm = function() end, on_cancel = function() end,
@@ -97,7 +101,7 @@ end
 local Options = InputContainer:extend{
     modal = true,
     name = "page_scrubber_option_sheet",
-    title = "", rows = {}, on_close = nil,
+    title = "", rows = {}, on_close = nil, header_action = nil,
 }
 
 function Options:init()
@@ -143,6 +147,30 @@ function Options:build()
     })
     local center = y + U(61)
     self.heading_pos = { x = inset, y = center - math.floor(self.heading:getSize().h / 2) }
+    -- Acción del encabezado: texto subrayado en negro del lado derecho del título (no es una opción)
+    self.action_w, self.action_pos, self.action_rect = nil, nil, nil
+    local act = self.header_action
+    if act and act.label and act.label ~= "" then
+        local gap = U(24)
+        local max_w = w - 2 * inset - self.heading:getSize().w - gap
+        if max_w > U(60) then
+            self.action_w = keep(TextWidget:new{
+                text = act.label, face = face(15), fgcolor = BLACK, max_width = max_w,
+            })
+            local asz = self.action_w:getSize()
+            self.action_pos = {
+                x = w - inset - asz.w,
+                y = center - math.floor(asz.h / 2),
+                line_y = center - math.floor(asz.h / 2) + asz.h + U(1),
+                w = asz.w,
+            }
+            local pad = U(14)
+            self.action_rect = {
+                x = self.action_pos.x - pad, y = center - U(24),
+                w = asz.w + 2 * pad, h = U(48),
+            }
+        end
+    end
     local rule_y = center + U(24)
     self.rule = { x = U(17.5), y = rule_y, w = w - 2 * U(17.5), h = math.max(1, U(2)) }
     y = rule_y + self.rule.h + U(13)
@@ -252,6 +280,11 @@ function Options:paintTo(bb, x, y)
         top + U(21) - math.floor(self.chevron_size / 2))
     bb:paintRect(x + self.rule.x, top + self.rule.y, self.rule.w, self.rule.h, C_RULE)
     self.heading:paintTo(bb, x + self.heading_pos.x, top + self.heading_pos.y)
+    if self.action_w then
+        local ap = self.action_pos
+        self.action_w:paintTo(bb, x + ap.x, top + ap.y)
+        bb:paintRect(x + ap.x, top + ap.line_y, ap.w, math.max(1, U(1.5)), BLACK)   -- subrayado
+    end
     for _i, hd in ipairs(self.heads or {}) do
         bb:paintRect(x + self.rule.x, top + hd.rule_y, self.rule.w, self.rule.h, C_RULE)
         hd.w:paintTo(bb, x + hd.x, top + hd.y)
@@ -298,6 +331,14 @@ function Options:onTapSheet(_ev, ges)
     -- un toque afuera de la hoja, o en su manija, la cierra
     if pos.y < self.top + U(42) or pos.x < self.left or pos.x >= self.left + self.width then
         return self:dismiss()
+    end
+    local ar = self.action_rect
+    if ar and self.header_action and pos.x >= self.left + ar.x and pos.x < self.left + ar.x + ar.w
+        and pos.y >= self.top + ar.y and pos.y < self.top + ar.y + ar.h then
+        local cb = self.header_action.on_tap
+        self:dismiss()
+        if cb then UIManager:nextTick(cb) end   -- la hoja ya se cerró: lo que sigue abre otra pantalla
+        return true
     end
     for _i, chip in ipairs(self.chips) do
         local r = chip.rect
@@ -366,7 +407,10 @@ function M.options(opts)
     local rows = opts.rows or {
         { options = opts.options or {}, selected = opts.selected, on_pick = opts.on_pick },
     }
-    local sheet = Options:new{ title = opts.title or _("Options"), rows = rows, on_close = opts.on_close }
+    local sheet = Options:new{
+        title = opts.title or _("Options"), rows = rows, on_close = opts.on_close,
+        header_action = opts.header_action,
+    }
     UIManager:show(sheet, "ui", sheet:region())
     return sheet
 end

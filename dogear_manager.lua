@@ -241,11 +241,42 @@ end
 function DogearManager.topPx(steps) return steps * marginStepPx() end
 function DogearManager.rightPx(steps) return steps * marginStepPx() end
 
+-- Modo noche. ImageWidget invierte por su cuenta todo lo que dibuja cuando original_in_nightmode es true
+-- (el valor por defecto) y no es un ícono: en un Kindle (inversión por hardware) eso deja el bookmark con los
+-- colores originales, fondo blanco e ícono negro sobre la página negra. Los íconos tienen que quedar como el
+-- resto de la interfaz, así que ese flag se apaga en el widget del bookmark. Es un valor que ImageWidget lee
+-- recién al dibujar, por eso alcanza con cambiarlo después de que el widget ya está armado.
+local function fixNightMode(rd_self)
+    local icon = rd_self and rd_self.icon
+    if icon and icon.original_in_nightmode ~= false then
+        icon.original_in_nightmode = false
+    end
+end
+DogearManager.fixNightMode = fixNightMode
+
+-- Cuando DogEar Manager (el otro plugin) ya parcheó ReaderDogear, el parche de acá no se vuelve a aplicar
+-- (el tamaño se multiplicaría dos veces) y el bookmark lo arma el otro plugin, que no resuelve el modo noche.
+-- En ese caso solo se agrega un paso al final de setupDogear que corrige el modo noche.
+local function patchNightModeOnly(ReaderDogear)
+    if ReaderDogear._ps_night_patched then return end
+    ReaderDogear._ps_night_patched = true
+    local current = ReaderDogear.setupDogear
+    if type(current) ~= "function" then return end
+    ReaderDogear.setupDogear = function(rd_self, ...)
+        local r1, r2 = current(rd_self, ...)
+        pcall(fixNightMode, rd_self)
+        return r1, r2
+    end
+end
+
 function DogearManager.patch()
     local ok, err = pcall(function()
         local ReaderDogear = require("apps/reader/modules/readerdogear")
         -- Misma marca que DogEar Manager: si alguno de los dos ya lo parcheó, no se hace de nuevo
-        if ReaderDogear._dm_patched then return end
+        if ReaderDogear._dm_patched then
+            if not ReaderDogear._ps_patched then patchNightModeOnly(ReaderDogear) end
+            return
+        end
         ReaderDogear._dm_patched = true
         ReaderDogear._ps_patched = true   -- lo parcheó Page Scrubber (y no el otro plugin)
 
@@ -355,15 +386,36 @@ function DogearManager.patch()
 
             if icon_path and lfs.attributes(icon_path, "mode") == "file" and rd_self.icon then
                 rd_self.icon:free()
-                -- is_icon: el modo noche de KOReader invierte el framebuffer, igual que con un ícono propio
-                rd_self.icon = ImageWidget:new{
-                    file = DogearManager.processedPath(icon_path),
-                    width = rd_self.dogear_size,
-                    height = rd_self.dogear_size,
-                    alpha = true,
-                    is_icon = true,
-                    file_do_cache = false,   -- el archivo procesado siempre tiene el mismo nombre
-                }
+                -- Se usa IconWidget (el mismo widget con el que KOReader dibuja su propio dogear), no ImageWidget:
+                -- así el modo noche se resuelve igual que con el ícono nativo en TODOS los dispositivos. Con
+                -- ImageWidget + is_icon el celular lo invertía bien pero el Kindle (modo noche por hardware) lo
+                -- dejaba con los colores originales: fondo blanco e ícono negro sobre la página negra.
+                -- El archivo procesado lleva el nombre del ícono + fecha: IconWidget cachea por ruta y tamaño, y un
+                -- nombre fijo mostraría el ícono anterior al cambiar de diseño.
+                local key = (icon_path:match("([^/\\]+)$") or "icon"):gsub("[^%w%._%-]", "_")
+                local stamp = lfs.attributes(icon_path, "modification") or 0
+                local file = DogearManager.processedPath(icon_path, "dogear_active_" .. key .. "_" .. stamp .. ".svg")
+                local ok_i, icon_w = pcall(function()
+                    local IconWidget = require("ui/widget/iconwidget")
+                    return IconWidget:new{
+                        file = file,
+                        width = rd_self.dogear_size,
+                        height = rd_self.dogear_size,
+                        alpha = true,
+                    }
+                end)
+                if not (ok_i and icon_w) then
+                    logger.warn("page-scrubber dogear: IconWidget falló, se usa ImageWidget:", icon_w)
+                    icon_w = ImageWidget:new{
+                        file = DogearManager.processedPath(icon_path),
+                        width = rd_self.dogear_size,
+                        height = rd_self.dogear_size,
+                        alpha = true,
+                        original_in_nightmode = false,
+                        file_do_cache = false,
+                    }
+                end
+                rd_self.icon = icon_w
                 rd_self._dm_custom_icon = rd_self.icon
             end
 
@@ -412,6 +464,7 @@ function DogearManager.applyLive(ui)
         if base == nil and RD and RD._ps_patched then base = dogear.dogear_size end
         dogear.dogear_size = nil   -- fuerza a reconstruir el ícono
         dogear:setupDogear(base)
+        fixNightMode(dogear)
         dogear:resetLayout()
     end)
     DogearManager.refreshTop(ui)

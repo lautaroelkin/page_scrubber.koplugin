@@ -193,6 +193,19 @@ local function drawNeck(bb, g, hd, bar_x, dy_screen, up, color, halo)
     end
 end
 
+-- Círculo lleno hecho con líneas de paintRect (igual que el del slider de progress_slider.lua) en vez de
+-- bb:paintCircle. En modo oscuro importa: paintRect usa el blitter en C y paintCircle pinta pixel a pixel en Lua
+-- (setPixel), y en Android el C no respeta la bandera de inversión de la pantalla pero el Lua sí. Resultado: la barra
+-- (paintRect) se veía bien pero el círculo salía con el color invertido, o sea negro sobre fondo negro. Con paintRect
+-- los dos se pintan por el mismo camino y siempre coinciden.
+local function fillCircle(bb, cx, cy, r, color)
+    if r <= 0 then return end
+    for row = -r, r do
+        local half = math.floor(math.sqrt(r * r - row * row) + 0.5)
+        bb:paintRect(cx - half, cy + row, half * 2 + 1, 1, color)
+    end
+end
+
 local function drawCursors(bb, g, dx, dy)
     for idx, hd in ipairs({ g.start, g.stop }) do
         local up = idx == 1   -- el cursor de inicio tiene el aro arriba; el de fin, abajo
@@ -204,7 +217,7 @@ local function drawCursors(bb, g, dx, dy)
 
         -- Barra vertical, cabezal sólido (estilo pin Apple / Kindle) y la curva que los une
         bb:paintRect(bar_x, bar_y, g.bar_w, bar_h, Blitbuffer.COLOR_BLACK)
-        bb:paintCircle(cx, cy, g.r, Blitbuffer.COLOR_BLACK)
+        fillCircle(bb, cx, cy, g.r, Blitbuffer.COLOR_BLACK)
         drawNeck(bb, g, hd, bar_x, dy, up, Blitbuffer.COLOR_BLACK, 0)
     end
 end

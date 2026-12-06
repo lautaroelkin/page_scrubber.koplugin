@@ -7,8 +7,9 @@
       · la caja donde se escribe: el panel de KiKome sobre el teclado (ps_search_prompt.lua), con la píldora
         negra "All" (todos los resultados) y las flechas de resultado anterior / siguiente, sin opciones;
       · la lista "Search results": a pantalla completa, con el capítulo de cada resultado arriba, la página a
-      la derecha y el texto encontrado en negrita. La píldora "Filter" tiene los mismos cuatro filtros que el
-      menú de KOReader (todos, capítulo actual, página actual, volver a la página original).
+      la derecha y el texto encontrado en negrita. La píldora "Filter" tiene los tres filtros del menú de
+      KOReader (todos, capítulo actual, página actual); "volver a la página original" no es un filtro, así que
+      va aparte: subrayado a la derecha del título de la hoja.
 
     La barra de siguiente / anterior que aparece sobre el libro sigue siendo la de KOReader.
 
@@ -274,12 +275,20 @@ function M.showResults(search, not_cached)
         end)
         Sheet.options{
             title = _("Filter"),
+            -- "Go back to original page" no es un filtro: va del lado derecho del título, subrayado
+            header_action = {
+                label = start_label,
+                on_tap = function()
+                    if not picker or picker.closed then return end
+                    picker:dismiss()
+                    search:onGoToStartPage()
+                end,
+            },
             rows = { {
                 options = {
                     { id = "all", label = KOGettext("All results") },
                     { id = "chapter", label = KOGettext("Results in current chapter") },
                     { id = "page", label = cur_label },
-                    { id = "start", label = start_label },
                 },
                 close = true,
                 on_pick = function(id)
@@ -318,9 +327,6 @@ function M.showResults(search, not_cached)
                         index = math.max(1, index or #state.cur)
                         picker.page = math.max(1, math.ceil(index / (picker.per_page or 1)))
                         picker:reload()
-                    elseif id == "start" then
-                        picker:dismiss()
-                        search:onGoToStartPage()
                     end
                 end,
             } },

@@ -4257,12 +4257,12 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
                 end)
             end
             if not shown_icon and it.file and icon_sz > scale(10) then
-                -- Ícono desde un archivo (diseños de bookmark)
+                -- Ícono desde un archivo (diseños de bookmark): IconWidget + is_icon preserva el alfa en E-ink
                 shown_icon = pcall(function()
-                    local ImageWidget = require("ui/widget/imagewidget")
-                    local iw = ImageWidget:new{
+                    local WidgetCls = (ok_iw and IconWidget) or require("ui/widget/imagewidget")
+                    local iw = WidgetCls:new{
                         file = it.file, width = icon_sz, height = icon_sz, alpha = true,
-                        fgcolor = Blitbuffer.COLOR_BLACK, original_in_nightmode = false, file_do_cache = false,
+                        is_icon = true, original_in_nightmode = false, file_do_cache = false,
                     }
                     iw:paintTo(bb, tx + math.floor((tile_w - icon_sz) / 2), ty + math.floor((tile_h - icon_sz) / 2))
                     iw:free()
@@ -5847,5 +5847,8 @@ function ScrubberMenu:onCloseWidget()
         end
     end
 end
+
+-- La misma sombra del Quick Menu, para que otras ventanas del plugin (Pins) la reutilicen
+ScrubberMenu.paintDropShadow = paint_drop_shadow
 
 return ScrubberMenu

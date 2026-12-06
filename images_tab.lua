@@ -331,7 +331,7 @@ function ImagesTab.install(PageScrubber, _)
         local img = st.pv.bb
         if img then
             local iw, ih = img:getWidth(), img:getHeight()
-            bb:blitFrom(img, x + math.floor((w - iw) / 2), y + math.floor((h - ih) / 2), 0, 0, iw, ih)
+            Scanner.blitImage(bb, img, x + math.floor((w - iw) / 2), y + math.floor((h - ih) / 2), 0, 0, iw, ih)
         else
             local tw = TextWidget:new{ text = "!", face = Font:getFace("cfont", self.S(32)), fgcolor = Blitbuffer.COLOR_BLACK }
             local sz = tw:getSize()

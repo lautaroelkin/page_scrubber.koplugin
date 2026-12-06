@@ -350,7 +350,7 @@ function ScrubberToc:init()
     local font_stat = Font:getFace("cfont", self.S_BOTTOM_GRAY or S(13))
     local stat_icon_sz = S(22)
     self.icon_stat_bm    = createSafeIcon("\u{F02E}", "gravity-ui--bookmark.svg", stat_icon_sz)
-    self.icon_stat_hl    = createSafeIcon("\u{F08D}", "pin.svg", stat_icon_sz)
+    self.icon_stat_hl    = createSafeIcon("\u{F08D}", "notebook-pen.svg", stat_icon_sz)
     self.icon_stat_pages = createSafeIcon("\u{F02D}", "book-open-text.svg", stat_icon_sz)
 
     self._tw_stat_bm_cnt    = TextWidget:new{ text = "", face = font_stat, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }

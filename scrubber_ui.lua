@@ -735,7 +735,7 @@ function PageScrubber:init()
     self.icon_pol_bm   = createSafeIcon("\u{F02E}", "gravity-ui--bookmark-fill.svg", pol_icon_sz)
     self.icon_pol_pencil = createSafeIcon("\u{F040}", "pencil-line.svg", pol_icon_sz)
     self.icon_pol_img  = createSafeIcon("\u{F03E}", "image.svg", pol_icon_sz)
-    self.icon_pol_img_fav  = createSafeIcon("*", "img-folder-fav.svg",     pol_icon_sz, Blitbuffer.COLOR_BLACK)
+    self.icon_pol_img_fav  = createSafeIcon("*", "pin.svg",                pol_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_pol_img_gen  = createSafeIcon("=", "img-folder-general.svg", pol_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_pol_img_junk = createSafeIcon("x", "trash-2.svg",            pol_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_details_close = createSafeIcon("\u{21BA}", "undo.svg", S(22))      -- solo para salir del zoom
@@ -749,8 +749,10 @@ function PageScrubber:init()
     self.icon_filter_bm_on   = createSafeIcon("\u{F02E}", "gravity-ui--bookmark-fill.svg", filter_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_filter_img_on  = createSafeIcon("\u{F03E}", "image.svg", filter_icon_sz, Blitbuffer.COLOR_BLACK)
     -- Carpetas del tab de imagenes: favoritas / generales / basura (encendido = negro, apagado = gris)
-    self.icon_img_fav_on   = createSafeIcon("*", "img-folder-fav.svg",     filter_icon_sz, Blitbuffer.COLOR_BLACK)
-    self.icon_img_fav_off  = createSafeIcon("*", "img-folder-fav.svg",     filter_icon_sz, Blitbuffer.COLOR_DARK_GRAY)
+    self.icon_img_fav_on   = createSafeIcon("*", "pin.svg",                filter_icon_sz, Blitbuffer.COLOR_BLACK)
+    self.icon_img_fav_off  = createSafeIcon("*", "pin.svg",                filter_icon_sz, Blitbuffer.COLOR_DARK_GRAY)
+    -- Chip de las entradas de la lista del menú derecho: ese sí va relleno (se destaca de los otros tipos)
+    self.icon_img_fav_chip = createSafeIcon("*", "pin-filled.svg",         filter_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_img_gen_on   = createSafeIcon("=", "img-folder-general.svg", filter_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_img_gen_off  = createSafeIcon("=", "img-folder-general.svg", filter_icon_sz, Blitbuffer.COLOR_DARK_GRAY)
     self.icon_img_junk_on  = createSafeIcon("x", "trash-2.svg",            filter_icon_sz, Blitbuffer.COLOR_BLACK)
@@ -771,7 +773,7 @@ function PageScrubber:init()
     self.icon_picker_ul  = createSafeIcon("\u{E932}", "underline.svg", picker_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_picker_st  = createSafeIcon("\u{F0CC}", "strikethrough.svg", picker_icon_sz, Blitbuffer.COLOR_BLACK)
     -- Iconos de carpeta de imagenes para el panel de detalles (mismo tamano que los de tipo de highlight)
-    self.icon_det_img_fav  = createSafeIcon("*", "img-folder-fav.svg",     picker_icon_sz, Blitbuffer.COLOR_BLACK)
+    self.icon_det_img_fav  = createSafeIcon("*", "pin.svg",                picker_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_det_img_gen  = createSafeIcon("=", "img-folder-general.svg", picker_icon_sz, Blitbuffer.COLOR_BLACK)
     self.icon_det_img_junk = createSafeIcon("x", "trash-2.svg",            picker_icon_sz, Blitbuffer.COLOR_BLACK)
 
@@ -1520,7 +1522,7 @@ function PageScrubber:_paintRowVisualHint(bb, x, row_y, row_h, item_obj, is_r_se
         style_icon = self.icon_filter_bm_on
     elseif tab == "images" then
         if item_obj.is_fav then
-            style_icon = self.icon_img_fav_on
+            style_icon = self.icon_img_fav_chip
         elseif item_obj.cls == "junk" then
             style_icon = self.icon_img_junk_on
         elseif item_obj.cls == "general" then
@@ -1998,6 +2000,21 @@ function PageScrubber:_fltPickStyle(key)
     end
 end
 
+-- Filtros rápidos de carpeta del tab de imágenes (los íconos del menú derecho y del panel de detalles): igual que
+-- los de estilo, de a UNA carpeta por vez. Tocar una la elige sola (si había varias elegidas desde el botón de
+-- filtro, quedan reemplazadas por esta); tocar la que ya es la única elegida la apaga. Para elegir varias a la
+-- vez se usa el botón de filtro de la izquierda.
+function PageScrubber:_fltPickFolder(key)
+    local cur = self:_fltSet("folders")
+    local n = 0
+    for _ in pairs(cur) do n = n + 1 end
+    if cur[key] == true and n == 1 then
+        self:_fltStore("folders", {})
+    else
+        self:_fltStore("folders", { [key] = true })
+    end
+end
+
 -- Qué listas entran en "All" cuando son solo algunas: { bookmarks, highlights, notes } o nil (todas)
 function PageScrubber:_fltKinds()
     local k = self._flt and self._flt.kinds
@@ -2270,7 +2287,7 @@ function PageScrubber:_openFilterSheet()
             local fset = scrubber:_fltSet("folders")
             local counts = scrubber._imgFolderCounts and scrubber:_imgFolderCounts() or { fav = 0, general = 0, junk = 0 }
             local fdefs = {
-                { id = "fav",     label = withCount(_("Favorites"), counts.fav),     icon = "img-folder-fav",     n = counts.fav },
+                { id = "fav",     label = withCount(_("Pinned"), counts.fav),        icon = "pin",                n = counts.fav },
                 { id = "general", label = withCount(_("General"), counts.general),   icon = "img-folder-general", n = counts.general },
                 { id = "junk",    label = withCount(_("Trash"), counts.junk),        icon = "trash-2",            n = counts.junk },
             }
@@ -3858,6 +3875,7 @@ function PageScrubber:_freeDetailsWidgets()
     self._details_qcache = nil
     if self._details_img and self._details_img.bb then pcall(function() self._details_img.bb:free() end) end
     self._details_img = nil
+    if self._zmap then pcall(function() self._zmap:free() end); self._zmap = nil end
     if self._img_zoom_src and self._img_zoom_src.bb then pcall(function() self._img_zoom_src.bb:free() end) end
     self._img_zoom_src, self._img_zoom, self._img_zoom_cur_key = nil, nil, nil
     self._prefetch_keep, self._details_prefetch_t, self._details_step_dir = nil, nil, nil
@@ -4206,6 +4224,8 @@ function PageScrubber:_paintZoomedImage(bb, entry, base_bb, st, zx, zy, zw, zh)
     local sy = math.max(0, math.min(sh - vis_h, st.cy * sh - vis_h / 2))
     st.cx, st.cy = (sx + vis_w / 2) / sw, (sy + vis_h / 2) / sh
     st.s, st.sw, st.sh = s, sw, sh
+    -- Cuadro visible como fracción de la imagen (lo usa el zoom map)
+    st.vx, st.vy, st.vw, st.vh = sx / sw, sy / sh, vis_w / sw, vis_h / sh
 
     local sxi, syi = math.floor(sx), math.floor(sy)
     local cw = math.max(1, math.min(sw - sxi, math.ceil(vis_w)))
@@ -4235,8 +4255,30 @@ function PageScrubber:_paintZoomedImage(bb, entry, base_bb, st, zx, zy, zw, zh)
     end
     -- fondo blanco: tapa el titulo y lo que haya debajo
     bb:paintRect(zx, zy, zw, zh, Blitbuffer.COLOR_WHITE)
-    bb:blitFrom(scaled, zx + math.floor((zw - dw) / 2), zy + math.floor((zh - dh) / 2), 0, 0, dw, dh)
+    require("image_scanner").blitImage(bb, scaled, zx + math.floor((zw - dw) / 2), zy + math.floor((zh - dh) / 2), 0, 0, dw, dh)
     return true
+end
+
+-- Zoom map (zoom_map.lua, el mini mapa de Glimpse): miniatura de la imagen entera con el cuadro que se ve
+-- resaltado, arriba a la izquierda del panel. Solo aparece si el cuadro visible es mas chico que la imagen.
+function PageScrubber:_paintZoomMap(bb, entry, st, zx, zy, zw, zh)
+    if self._zmap then self._zmap.rect = nil end
+    if not (st and st.vw and st.vh) then return end
+    if st.vw >= 0.995 and st.vh >= 0.995 then return end
+    local zm = self._zmap
+    if not (zm and zm.key == st.key) then
+        if zm then pcall(function() zm:free() end) end
+        self._zmap = nil
+        local src = self:_getImageSource(entry)
+        local ok, ZoomMap = pcall(require, "zoom_map")
+        if not (src and ok) then return end
+        zm = ZoomMap.new(src, self.S(84), self.S(84))
+        if not zm then return end
+        zm.key = st.key
+        self._zmap = zm
+    end
+    local m = self.S(12)
+    zm:paint(bb, zx + m, zy + m, st.vx, st.vy, st.vw, st.vh)
 end
 
 -- Imagen de una entrada del tab de imagenes (para su panel de detalles), ajustada al recuadro.
@@ -4564,13 +4606,14 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
                 self._details_filter_dimens = nil   -- ni filtros (el zoom tapa el titulo)
                 self._details_link_dimen = nil      -- ni "Show in book"
                 self._details_back_dimen = nil      -- ni el boton atras de la izquierda
+                self:_paintZoomMap(bb, data.image_entry, zst, ix, zy, iw, (y + h - thick) - zy)
                 do return end
             end
         end
         if img and not zoomed then
             local iw2, ih2 = img:getWidth(), img:getHeight()
             local px, py = ix + pad + math.floor((text_w - iw2) / 2), cy + math.max(0, math.floor((img_h - ih2) / 2))
-            bb:blitFrom(img, px, py, 0, 0, iw2, ih2)
+            require("image_scanner").blitImage(bb, img, px, py, 0, 0, iw2, ih2)
             self._img_view_rect = { x = px, y = py, w = iw2, h = ih2 }
         end
     end
@@ -8388,7 +8431,7 @@ function PageScrubber:onTap(_, ges)
                 if ges.pos:intersectWith(f.dimen) then
                     -- Mismo comportamiento que los filtros del menu derecho: tocar el activo lo apaga
                     if self._active_tab == "images" then
-                        self:_fltToggle("folders", f.key)
+                        self:_fltPickFolder(f.key)
                     else
                         self:_fltPickStyle(f.key)
                     end
@@ -8417,6 +8460,16 @@ function PageScrubber:onTap(_, ges)
                             self:_detailsStep(nb.key)
                         end)
                     end
+                    return true
+                end
+            end
+            -- Zoom map: tocarlo recentra la vista en ese punto de la imagen
+            if self._img_zoom and self._zmap then
+                local fx, fy = self._zmap:hit(ges.pos)
+                if fx then
+                    self._img_zoom.cx, self._img_zoom.cy = fx, fy
+                    self._img_tap_last, self._zoom_pan_last = nil, nil
+                    self:_zoomDirty()
                     return true
                 end
             end
@@ -8463,7 +8516,7 @@ function PageScrubber:onTap(_, ges)
             end
             for _, f in ipairs(self._hl_filter_dimens or {}) do
                 if ges.pos:intersectWith(f.dimen) then
-                    self:_fltToggle("folders", f.key)
+                    self:_fltPickFolder(f.key)
                     self._split_bm_page = 1
                     self._split_selected_item = nil; self:_scheduleDetailsResync()
                     UIManager:setDirty(self, "ui", self.dimen)

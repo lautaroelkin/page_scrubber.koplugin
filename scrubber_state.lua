@@ -21,6 +21,7 @@ local S = {
     rotating     = false,
     active       = nil,    -- instancia visible del scrubber (o nil)
     launching_at = nil,    -- os.time() de un lanzamiento que todavía no llegó a mostrarse
+    pins         = nil,    -- hoja Pins (pins_view.lua) si está en pantalla
     swipe_users  = 0,
     swipe_saved  = nil,
     log          = function() end,   -- lo reemplaza scrubber_ui (archivo de diagnóstico)
@@ -33,6 +34,16 @@ function S.openInstance()
     local ok, shown = pcall(function() return require("ui/uimanager"):isWidgetShown(w) end)
     if ok and shown then return w end
     S.active = nil   -- ya no está en pantalla: estado viejo
+    return nil
+end
+
+-- Hoja Pins que sigue en pantalla, o nil (misma idea que openInstance).
+function S.openPins()
+    local w = S.pins
+    if not w or w.closed then S.pins = nil; return nil end
+    local ok, shown = pcall(function() return require("ui/uimanager"):isWidgetShown(w) end)
+    if ok and shown then return w end
+    S.pins = nil
     return nil
 end
 
