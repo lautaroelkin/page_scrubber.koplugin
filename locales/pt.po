@@ -427,6 +427,9 @@ msgstr "O atualizador não está disponível."
 msgid "Bar"
 msgstr "Barra"
 
+msgid "Panel"
+msgstr "Painel"
+
 msgid "Settings"
 msgstr "Configurações"
 
@@ -1661,3 +1664,51 @@ msgstr "Ecrã e luzes"
 
 msgid "Tap the top corner of a page to bookmark it."
 msgstr "Toque no canto superior de uma página para a marcar."
+
+msgid "Dictionary lookup"
+msgstr "Pesquisa no dicionário"
+
+msgid "Enter a word or phrase to look up"
+msgstr "Digite uma palavra ou frase para pesquisar"
+
+msgid "Look up"
+msgstr "Pesquisar"
+
+msgid "Position"
+msgstr "Posição"
+
+msgid "Only when opened by gesture"
+msgstr "Apenas quando aberto por gesto"
+
+msgid "Top right"
+msgstr "Canto superior direito"
+
+msgid "Top left"
+msgstr "Canto superior esquerdo"
+
+msgid "Bottom right"
+msgstr "Canto inferior direito"
+
+msgid "Bottom left"
+msgstr "Canto inferior esquerdo"
+
+msgid "Pin Browser menu"
+msgstr "Menu do Pin Browser"
+
+msgid "Position of pin browser menu"
+msgstr "Posição do menu do Pin Browser"
+
+msgid "Size of pin browser menu"
+msgstr "Tamanho do menu do Pin Browser"
+
+msgid "Open in"
+msgstr "Abrir em"
+
+msgid "Viewer"
+msgstr "Visualizador"
+
+msgid "Filter buttons"
+msgstr "Botões de filtro"
+
+msgid "Customize"
+msgstr "Personalizar"

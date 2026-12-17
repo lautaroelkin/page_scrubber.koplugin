@@ -441,6 +441,9 @@ msgstr "El actualizador no está disponible."
 msgid "Bar"
 msgstr "Barra"
 
+msgid "Panel"
+msgstr "Panel"
+
 msgid "Settings"
 msgstr "Ajustes"
 
@@ -1614,3 +1617,51 @@ msgstr "Quitar pin"
 
 msgid "Remove bookmark"
 msgstr "Eliminar bookmark"
+
+msgid "Dictionary lookup"
+msgstr "Búsqueda en el diccionario"
+
+msgid "Enter a word or phrase to look up"
+msgstr "Escribí una palabra o frase para buscar"
+
+msgid "Look up"
+msgstr "Buscar"
+
+msgid "Position"
+msgstr "Posición"
+
+msgid "Only when opened by gesture"
+msgstr "Solo al abrir con un gesto"
+
+msgid "Top right"
+msgstr "Arriba a la derecha"
+
+msgid "Top left"
+msgstr "Arriba a la izquierda"
+
+msgid "Bottom right"
+msgstr "Abajo a la derecha"
+
+msgid "Bottom left"
+msgstr "Abajo a la izquierda"
+
+msgid "Pin Browser menu"
+msgstr "Menú del Pin Browser"
+
+msgid "Position of pin browser menu"
+msgstr "Posición del menú del Pin Browser"
+
+msgid "Size of pin browser menu"
+msgstr "Tamaño del menú del Pin Browser"
+
+msgid "Open in"
+msgstr "Abrir en"
+
+msgid "Viewer"
+msgstr "Visor"
+
+msgid "Filter buttons"
+msgstr "Botones de filtro"
+
+msgid "Customize"
+msgstr "Personalizar"
