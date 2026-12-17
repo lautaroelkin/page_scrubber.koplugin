@@ -15,15 +15,20 @@
         una grilla paginada. Cada tarjeta lleva debajo su svg (bookmark o image), la página y el capítulo.
         Tocar una tarjeta vuelve al visor en esa entrada.
 
-    Arriba a la derecha hay un control segmentado de tres svg de LÍNEA: gallery (la grilla), bookmark
-    (gravity-ui--bookmark) e image (solo donde existe el tab de imágenes: EPUB), y el botón chevron-down para
-    cerrar. Los svg RELLENOS (gravity-ui--bookmark-fill, image-svgrepo-com) son los del contenido: círculo del
+    Arriba a la derecha hay un control segmentado de tres svg de LÍNEA: bookmark (gravity-ui--bookmark), pin
+    (solo donde existe el tab de imágenes: EPUB) y gallery (la grilla) a la derecha de todo, y el botón
+    chevron-down para cerrar. Desde la galería, bookmark y pin sacan de la galería (abren el visor filtrado). En cambio los dos
+    contadores de arriba a la izquierda de la galería (bookmark y pin, cada uno con su número) filtran DENTRO de
+    la galería: el que no está seleccionado queda con el svg sin relleno y el número en gris; tocar el activo de
+    nuevo vuelve a la mezcla. Los svg RELLENOS (gravity-ui--bookmark-fill, image-svgrepo-com) son los del contenido: círculo del
     visor, pie de las tarjetas de la galería, cartel vacío. El título "Pins" lleva delante pin.svg.
     Pie del visor: [anterior] [Go to page] [siguiente]. El botón del split menu (notebook-pen.svg, el mismo
     del scrubber) vive solo en la galería: abajo del todo, centrado. Abre el scrubber en el split menu parado en
     la primera entrada de la hoja que se ve, pero con la página de ORIGEN (donde abriste Pins) intacta.
     Tamaño: el alto de la ventana es fijo (PORTRAIT_H_FRAC) y el ancho sale de la proporción de la página.
-    Los filtros bookmark / imagen quedan apagados (SHOW_FILTER_TABS) porque la mezcla ya muestra todo.
+    Los botones de filtro bookmark / pin van en la pastilla solo si se activan en los ajustes (Reading Pop-Ups >
+    Pin Browser menu > Filter buttons); por defecto está apagado y la pastilla solo lleva la galería. Ahí
+    también se elige el tamaño de la ventana (Small / Medium / Large) y si abre en el visor o en la galería.
     Quitar: mantener apretada la imagen / página (visor) o la tarjeta (galería). En el visor el escenario gris
     pasa a negro; en la galería el contorno de la tarjeta pasa a negro. Sale un cartel de una sola fila
     ("Remove pin" / "Remove bookmark"), entero y centrado respecto de lo apretado (visor: abajo del escenario;
@@ -31,7 +36,8 @@
     el favorito; página: quita el bookmark, con la misma rutina del botón de basura del split), tocar en otro
     lado cancela.
     Modo oscuro: las imágenes se pintan invertidas (Scanner.blitImage) para no verse en negativo.
-    La ventana queda abajo a la derecha, separada de los bordes de la pantalla, con contorno en los cuatro
+    La ventana queda en la esquina que se elige en los ajustes (Reading Menus > Position of pin browser menu;
+    por defecto abajo a la derecha), separada de los bordes de la pantalla, con contorno en los cuatro
     lados y la misma sombra del Quick Menu alrededor.
 
     Páginas nítidas: la página del visor se pide a ReaderThumbnail EXACTAMENTE del tamaño en que se dibuja
@@ -75,7 +81,6 @@ local _ = require("ps_i18n").gettext   -- cargador único de traducciones (ver p
 local M = {}
 
 -- Ajustes de la ventana (un solo lugar para probar en el Kindle / el celular)
-local SHOW_FILTER_TABS = false   -- true: vuelven los botones de filtro bookmark / imagen junto a la galería
 local PORTRAIT_H_FRAC  = 0.78    -- alto de la ventana en vertical (fracción del alto de pantalla); el ANCHO sale de la página
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -456,16 +461,20 @@ function Pins:init()
     -- "all" (visor sin filtro) y "gallery" (grilla) llevan lo mismo: páginas marcadas e imágenes juntas
     self.data = { bookmarks = bookmarks, images = images,
                   all = mergeAll(bookmarks, images), gallery = mergeAll(bookmarks, images) }
-    -- Sin filtros (SHOW_FILTER_TABS = false) solo queda el botón de la galería; la mezcla ya muestra todo
-    if not SHOW_FILTER_TABS then
+    -- Sin los botones de filtro (ajuste "Filter buttons", apagado por defecto) solo queda el botón de la galería;
+    -- la mezcla ya muestra todo
+    local show_filters = G_reader_settings and G_reader_settings:readSetting("page_scrubber_pin_browser_filters") == true
+    if not show_filters then
         self.tab_ids = { "gallery" }
     else
-        self.tab_ids = self.has_images and { "gallery", "bookmarks", "images" } or { "gallery", "bookmarks" }
+        -- El botón de la galería va a la derecha de todo: bookmark | pin | galería
+        self.tab_ids = self.has_images and { "bookmarks", "images", "gallery" } or { "bookmarks", "gallery" }
     end
     -- Abre en el visor SIN filtro: bookmarks e imágenes mezclados (ningún botón de arriba queda marcado)
     self.tab = "all"
     self.last_viewer_tab = "all"
     self.mode = "viewer"   -- "viewer" | "gallery"
+    self.gallery_filter = nil   -- filtro DENTRO de la galería: nil (mezcla) | "bookmarks" | "images"
 
     -- Qué entrada se ve en el visor (por tab) y qué hoja de la galería: abre en la más cercana a donde lees
     self.index, self.gallery_page = {}, {}
@@ -502,6 +511,12 @@ function Pins:init()
     end
 
     self:_layout()
+    -- Abre directo en la galería si así se eligió en los ajustes (Pin Browser menu > Open in)
+    if G_reader_settings and G_reader_settings:readSetting("page_scrubber_pin_browser_open_in") == "gallery" then
+        self.tab, self.mode = "gallery", "gallery"
+        self.gallery_page.gallery = math.max(1, math.ceil((self.index.gallery or 1) / self.per_page))
+        self.v_loading = #self:_items() > 0
+    end
     self:_afterShown()
 end
 
@@ -523,7 +538,10 @@ function Pins:_layout()
     -- El ancho sale de la PÁGINA que se muestra: se fija el alto de la ventana y el ancho es el que necesita
     -- una página con la proporción de la pantalla (celular: más angosta; Kindle: algo más ancha), nunca más
     -- que el máximo ni menos que lo que piden el encabezado y el pie.
-    local ch = landscape and math.floor(H * 0.88) or math.floor(H * PORTRAIT_H_FRAC)
+    -- Tamaño elegido en los ajustes (Pin Browser menu > Size): Medium es el de siempre
+    local size_pref = G_reader_settings and G_reader_settings:readSetting("page_scrubber_pin_browser_size") or "medium"
+    local size_k = (size_pref == "small") and 0.86 or (size_pref == "large") and 1.12 or 1
+    local ch = landscape and math.floor(H * 0.88 * size_k) or math.floor(H * PORTRAIT_H_FRAC * size_k)
     ch = math.min(ch, H - 2 * margin)
     local chrome_v = 2 * p + hh + U(8) + U(26) + foot_h + 2 * stage_pad
     local ar = H / W
@@ -533,7 +551,12 @@ function Pins:_layout()
     local cw = ideal_tw + 2 * stage_pad + 2 * p
     cw = math.max(min_cw, math.min(cw, max_cw))
     cw = math.min(cw, W - 2 * margin)
-    local cx, cy = W - margin - cw, H - margin - ch
+    -- Esquina elegida en los ajustes (Reading Menus > Position of pin browser menu); por defecto abajo a la derecha
+    local pos_pref = G_reader_settings and G_reader_settings:readSetting("page_scrubber_pin_browser_position") or "bottom_right"
+    local left = (pos_pref == "top_left" or pos_pref == "bottom_left")
+    local top = (pos_pref == "top_left" or pos_pref == "top_right")
+    local cx = left and margin or (W - margin - cw)
+    local cy = top and margin or (H - margin - ch)
     self.card = Geom:new{ x = cx, y = cy, w = cw, h = ch }
     -- Región que se refresca: la tarjeta más el alcance de la sombra (igual que el Quick Menu, que expande 8)
     local sp = U(Gfx.SHADOW_BLUR + Gfx.SHADOW_DY) + U(2)
@@ -551,7 +574,7 @@ function Pins:_layout()
     self.close_dimen = Geom:new{ x = cx + cw - p - btn, y = by, w = btn, h = btn }
 
     -- Control segmentado, todo con svg: galería | página (bookmarks) | imagen
-    local ico_w = U(44)
+    local ico_w = (#self.tab_ids > 2) and U(40) or U(44)   -- con tres botones cada uno es un poco más angosto
     local seg_w = ico_w * #self.tab_ids
     local seg_x = self.close_dimen.x - U(10) - seg_w
     self.seg = Geom:new{ x = seg_x, y = by, w = seg_w, h = btn }
@@ -628,7 +651,11 @@ function Pins:_layout()
 end
 
 -- ── Listas ─────────────────────────────────────────────────────────────────
-function Pins:_items() return self.data[self.tab] or {} end
+function Pins:_items()
+    -- En la galería, los contadores de arriba a la izquierda filtran la grilla (sin salir de la galería)
+    if self.tab == "gallery" and self.gallery_filter then return self.data[self.gallery_filter] or {} end
+    return self.data[self.tab] or {}
+end
 
 function Pins:_item() return self:_items()[self.index[self.tab]] end
 
@@ -1022,6 +1049,8 @@ function Pins:_removeItem(item)
         local pages = math.max(1, math.ceil(#list / self.per_page))
         self.gallery_page[id] = math.max(1, math.min(self.gallery_page[id], pages))
     end
+    -- La galería filtrada tiene menos hojas que la lista completa: la hoja actual no puede pasarse
+    self.gallery_page[self.tab] = math.max(1, math.min(self.gallery_page[self.tab], self:_pageCount()))
     self.v_loading = #self:_items() > 0
     self:_afterShown()
     self:_redrawAll()
@@ -1076,18 +1105,23 @@ function Pins:_paintHeader(bb)
     -- En galería: contadores de bookmarks y pins en lugar del título "Pin Browser"
     if not viewer then
         local icon_sz = U(20)
-        local function drawCount(x, count, filled_icon, line_icon)
-            local active = count > 0
+        local flt = self.gallery_filter
+        self.count_dimens = {}
+        -- Cada contador es un botón que filtra la galería. El que no está seleccionado (hay otro filtro puesto)
+        -- se ve apagado: svg sin relleno y el número en gris
+        local function drawCount(key, x, count, filled_icon, line_icon)
+            local active = count > 0 and (flt == nil or flt == key)
             local fg = active and "black" or "muted"
             local nw = C:text(tostring(count), 19, { bold = true, fg = fg })
             local nsz = nw:getSize()
             local ty = self.head_y + math.floor((self.head_h - nsz.h) / 2)
             C:drawIcon(bb, active and filled_icon or line_icon, icon_sz, fg, x, ty, icon_sz, nsz.h)
             nw:paintTo(bb, x + icon_sz + U(6), ty)
+            self.count_dimens[key] = Geom:new{ x = x - U(6), y = self.head_y, w = icon_sz + U(6) + nsz.w + U(12), h = self.head_h }
             return x + icon_sz + U(6) + nsz.w
         end
-        local x = drawCount(self.inner_x, #(self.data.bookmarks or {}), BM_ICON, BM_LINE)
-        drawCount(x + U(16), #(self.data.images or {}), IMG_ICON, "pin")
+        local x = drawCount("bookmarks", self.inner_x, #(self.data.bookmarks or {}), BM_ICON, BM_LINE)
+        drawCount("images", x + U(16), #(self.data.images or {}), IMG_ICON, "pin")
         return
     end
 
@@ -1148,7 +1182,7 @@ function Pins:_paintTabs(bb)
     local C, COL = self.cache, Gfx.COLORS
     local s = self.seg
     Gfx.pill(bb, s.x, s.y, s.w, s.h, COL.field)
-    local icons = { gallery = "gallery", bookmarks = BM_LINE, images = IMG_LINE }
+    local icons = { gallery = "gallery", bookmarks = BM_LINE, images = "pin" }
     for _i, id in ipairs(self.tab_ids) do
         local d = self.tab_dimens[id]
         local on = (self.tab == id)
@@ -1166,9 +1200,11 @@ function Pins:_paintEmpty(bb)
     local a = self.body
     local cx = self.card.x + math.floor(self.card.w / 2)
     local icon_d = U(64)
-    local imgs = (self.tab == "images")
+    -- En la galería con un filtro puesto, el cartel vacío es el de ese filtro
+    local which = (self.tab == "gallery") and (self.gallery_filter or "all") or self.tab
+    local imgs = (which == "images")
     local title, hint
-    if self.tab == "all" then
+    if which == "all" or which == "gallery" then
         title = _("Nothing pinned yet")
         hint = _("Bookmarks and pinned images appear here.")
     else
@@ -1467,8 +1503,9 @@ function Pins:_setTab(tab)
     end
     local cur = self:_item()
     if self.tab == "gallery" then
-        -- En la galería la "entrada actual" es la primera de la hoja que se ve
-        cur = self.data.gallery[(self.gallery_page.gallery - 1) * self.per_page + 1]
+        -- En la galería la "entrada actual" es la primera de la hoja que se ve (respeta el filtro de la galería)
+        cur = self:_galleryItem()
+        self.gallery_filter = nil   -- al salir de la galería su filtro se apaga
     else
         self.last_viewer_tab = self.tab
     end
@@ -1517,6 +1554,16 @@ function Pins:_goIndex(n)
     self:_redrawAll()
 end
 
+-- Galería: filtra la grilla por bookmarks o por pins sin salir de la galería (tocar el activo vuelve a la mezcla)
+function Pins:_setGalleryFilter(key)
+    if self.mode ~= "gallery" then return end
+    if key == self.gallery_filter then key = nil end
+    self.gallery_filter = key
+    self.gallery_page.gallery = 1
+    self:_afterShown()
+    self:_redrawAll()
+end
+
 -- Galería: salta a la hoja n (puntitos)
 function Pins:_goGalleryPage(n)
     n = Gfx.clamp(n, 1, self:_pageCount())
@@ -1554,6 +1601,7 @@ function Pins:_openItem(item)
     local idx = find(tab)
     if not idx then tab = "all"; idx = find(tab) or 1 end
     self.tab, self.mode = tab, "viewer"
+    self.gallery_filter = nil
     self.last_viewer_tab = tab
     self.index[tab] = idx
     self.v_loading = true
@@ -1788,6 +1836,12 @@ function Pins:onTap(_evt, ges)
     if hit(self.close_dimen) then self:close(); return true end
     for id, d in pairs(self.tab_dimens) do
         if Gfx.inside(d, pos) then self:_setTab(id); return true end
+    end
+    -- Galería: los contadores de arriba a la izquierda (bookmark / pin) filtran la grilla
+    if not viewer and self.count_dimens then
+        for key, d in pairs(self.count_dimens) do
+            if Gfx.inside(d, pos) then self:_setGalleryFilter(key); return true end
+        end
     end
     if #items == 0 then return true end
 

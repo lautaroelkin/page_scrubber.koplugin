@@ -33,6 +33,7 @@ local UIManager      = require("ui/uimanager")
 local gettext        = require("ps_i18n").gettext
 local logger         = require("logger")
 local Kit            = require("svg_picker").kit
+local PageBar        = require("ps_pagebar")   -- la barra gris paginada de todo el plugin
 
 -- Teclado de KiKome (ps_keyboard.lua). Si no carga, queda el teclado de KOReader.
 local ok_kb, KKKeyboard = pcall(require, "ps_keyboard")
@@ -49,7 +50,35 @@ end
 
 -- Con el teclado de KiKome el texto lo sigue manejando el InputText de KOReader (cursor, scroll,
 -- selección), pero su teclado nunca se muestra: cuando quiere mostrarlo, se lo pide al diálogo.
-local KKInput = InputText:extend{}
+-- El InputText de KOReader rearma su ScrollTextWidget con cada cambio del texto (escribir, borrar, mover el
+-- cursor): la barra gris compartida (ps_pagebar.lua) se vuelve a colocar sobre el nuevo, y la anterior suelta sus
+-- toques. Así el editor tiene exactamente la misma barra que el diccionario y el resto del plugin.
+local NoteInput = InputText:extend{}
+if type(InputText.initTextBox) == "function" then
+    function NoteInput:initTextBox(...)
+        if self._pb_release then
+            pcall(self._pb_release)
+            self._pb_release = nil
+        end
+        local r1, r2, r3 = InputText.initTextBox(self, ...)
+        pcall(function()
+            if self.text_widget then
+                self._pb_release = PageBar.attach(self.text_widget, self.parent, function(px) return Kit.U(px) end,
+                    { continuous = true })
+            end
+        end)
+        return r1, r2, r3
+    end
+end
+function NoteInput:free(...)
+    if self._pb_release then
+        pcall(self._pb_release)
+        self._pb_release = nil
+    end
+    if InputText.free then return InputText.free(self, ...) end
+end
+
+local KKInput = NoteInput:extend{}
 function KKInput:onShowKeyboard()
     local parent = self.parent
     if parent and parent.showKikomeKeyboard then parent:showKikomeKeyboard() end
@@ -266,7 +295,7 @@ function Dlg:_release()
 end
 
 function Dlg:_newInput(text, w, h)
-    return (self.use_kk and KKInput or InputText):new{
+    return (self.use_kk and KKInput or NoteInput):new{
         text = text or "",
         face = self.text_face,
         width = w, height = h,
@@ -421,6 +450,18 @@ function Dlg:cardRegion()
     local c = self.card
     local m = ((self.g and self.g.halo) or U(5)) + U(3)
     return Geom:new{ x = c.x - m, y = c.y - m, w = c.w + 2 * m, h = c.h + 2 * m }
+end
+
+-- Tarjeta + teclado de KiKome. El teclado queda fuera de cardRegion(), y en e-ink solo se ve lo que se refresca:
+-- al abrir (o cerrar) el diálogo hay que refrescar también esa franja, si no el teclado aparece recién al tocarlo
+-- y, al cerrar, queda pegado en pantalla.
+function Dlg:_allRegion()
+    local r = self:cardRegion()
+    if self.use_kk and self.kb_open and self.kb_y then
+        local ok, u = pcall(function() return r:combine(self:_keyboardRegion()) end)
+        if ok and u then return u end
+    end
+    return r
 end
 
 -- El texto del recuadro se dibuja sobre blanco; se lo oscurece con negro translúcido para que
@@ -588,7 +629,7 @@ function Dlg:_rebuild()
     if self._busy or self._closed or not self.input then return true end
     local text = ""
     pcall(function() text = self.input:getText() or "" end)
-    local old_region = self:cardRegion()
+    local old_region = self:_allRegion()
     local ok, err = pcall(function()
         self:_build(text)
         self._busy = true   -- los eventos del teclado que se disparen al mostrarlo no vuelven a entrar
@@ -597,7 +638,7 @@ function Dlg:_rebuild()
     self._busy = false
     if not ok then logger.warn("PageScrubber: fallo al rearmar el diálogo de la nota:", err) end
     UIManager:setDirty(nil, "ui", old_region)
-    UIManager:setDirty(self, "ui", self:cardRegion())
+    UIManager:setDirty(self, "ui", self:_allRegion())
     return true
 end
 
@@ -613,14 +654,14 @@ end
 function Dlg:onSetDimensions() return self:_rebuild() end
 
 function Dlg:onShow()
-    UIManager:setDirty(self, "ui", self:cardRegion())
+    UIManager:setDirty(self, "ui", self:_allRegion())
     return true
 end
 
 function Dlg:onCloseWidget()
     self._closed = true
     if self.kb then pcall(function() self.kb:free() end) end
-    local region = self.card and self:cardRegion() or nil
+    local region = self.card and self:_allRegion() or nil
     self:_dropInput()
     self:_release()
     UIManager:setDirty(nil, "ui", region)

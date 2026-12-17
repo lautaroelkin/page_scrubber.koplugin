@@ -280,10 +280,11 @@ function ReaderUI:onPageScrubberQuickMenu()
     if not ui.document then return end
     UIManager:nextTick(function()
         local ScrubberMenu = require("scrubber_menu")
+        -- Sin refresco "full" (flash de toda la pantalla): ScrubberMenu:onShow ya repinta solo el
+        -- rectángulo del menú con "ui", que no parpadea.
         UIManager:show(ScrubberMenu:new{
             ui = ui,
         })
-        if Device:isKindle() then UIManager:setDirty(nil, "full") end
     end)
 end
 

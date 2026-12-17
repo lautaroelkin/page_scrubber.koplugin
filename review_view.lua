@@ -13,6 +13,7 @@ local InputContainer  = require("ui/widget/container/inputcontainer")
 local TextWidget      = require("ui/widget/textwidget")
 local TextBoxWidget   = require("ui/widget/textboxwidget")
 local UIManager       = require("ui/uimanager")
+local PageBar         = require("ps_pagebar")   -- barra gris paginada (la del diccionario flotante)
 local InfoMessage     = require("ps_dialogs").InfoMessage
 local SRS             = require("srs")
 
@@ -146,22 +147,6 @@ local function paintColorRect(bb, x, y, w, h, color)
     if bb.blendRectRGB32 then bb:blendRectRGB32(x, y, w, h, color)
     elseif bb.paintRectRGB32 then bb:paintRectRGB32(x, y, w, h, color)
     else bb:paintRect(x, y, w, h, color) end
-end
-
--- Triangulitos de scroll en el margen derecho: ▲ si hay texto arriba, ▼ si hay texto abajo
-local function paintScrollMarks(bb, gx, gy, gw, gh, area_h, can_up, can_down)
-    if can_up then
-        for row = 0, gh - 1 do
-            local rw = math.max(1, math.floor(gw * (row + 1) / gh + 0.5))
-            bb:paintRect(gx + math.floor((gw - rw) / 2), gy + row, rw, 1, Blitbuffer.COLOR_BLACK)
-        end
-    end
-    if can_down then
-        for row = 0, gh - 1 do
-            local rw = math.max(1, math.floor(gw * (gh - row) / gh + 0.5))
-            bb:paintRect(gx + math.floor((gw - rw) / 2), gy + area_h - gh + row, rw, 1, Blitbuffer.COLOR_BLACK)
-        end
-    end
 end
 
 -- Corte de líneas por palabras; measure(str) devuelve el ancho en píxeles (igual que el panel de detalle)
@@ -305,6 +290,10 @@ function ReviewView:init()
             Tap   = { GestureRange:new{ ges = "tap",   range = self.dimen } },
             Hold  = { GestureRange:new{ ges = "hold",  range = self.dimen } },
             Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } },
+            -- Para la barra gris de la cita / nota (controlador compartido de ps_pagebar.lua)
+            Touch      = { GestureRange:new{ ges = "touch",       range = self.dimen } },
+            Pan        = { GestureRange:new{ ges = "pan",         range = self.dimen } },
+            PanRelease = { GestureRange:new{ ges = "pan_release", range = self.dimen } },
         }
     end
 
@@ -656,6 +645,9 @@ function ReviewView:onTap(_arg, ges)
         return true
     end
 
+    -- Barra gris de la cita / nota larga: tocar un lugar de la barra salta a esa página
+    if self:_barRoute("tap", ges) then return true end
+
     -- Modo repaso: puntitos / flechas de navegación
     if self.review_only then
         for _, nb in ipairs(self._nav_dimens or {}) do
@@ -715,6 +707,7 @@ function ReviewView:onHold() return true end
 -- Swipe vertical: desplaza la cita o la nota (la que esté bajo el dedo) cuando no entran completas
 function ReviewView:onSwipe(_arg, ges)
     if self._summary_mode then return true end
+    if self:_barRoute("swipe") then return true end   -- el swipe que cierra un arrastre de la barra gris
     local dir = ges and ges.direction
     -- Modo repaso: swipe horizontal para pasar de tarjeta (izquierda = siguiente, derecha = anterior)
     if self.review_only then
@@ -726,23 +719,84 @@ function ReviewView:onSwipe(_arg, ges)
     return true
 end
 
-function ReviewView:_scroll(dir, pos)
-    local nr, nw = self._note_rect, self.widgets and self.widgets.note
-    if pos and nr and nw and pos:intersectWith(nr) then
-        pcall(function() if dir > 0 then nw:scrollDown() else nw:scrollUp() end end)
+-- Desplaza la nota o la cita ("note" / "quote") n páginas: dir 1 = adelante, -1 = atrás
+function ReviewView:_scrollBy(which, dir, n)
+    n = math.max(1, n or 1)
+    if which == "note" then
+        local nr, nw = self._note_rect, self.widgets and self.widgets.note
+        if not (nr and nw) then return false end
+        pcall(function()
+            for _i = 1, n do
+                if dir > 0 then nw:scrollDown() else nw:scrollUp() end
+            end
+        end)
         UIManager:setDirty(self, "ui", nr)
-        return
+        return true
     end
     local q, qr = self._quote, self._quote_rect
     if q and qr and #q.lines > q.vis then
-        local step = math.max(1, q.vis - 1)
+        -- Una página entera por vez (sin solapar líneas): en e-ink no hay animación del scroll
+        local step = math.max(1, q.vis) * n
         if dir > 0 then
-            q.first = math.min(#q.lines - q.vis + 1, q.first + step)
+            q.first = math.min(PageBar.lastFirst(#q.lines, q.vis), q.first + step)
         else
             q.first = math.max(1, q.first - step)
         end
         UIManager:setDirty(self, "ui", qr)
+        return true
     end
+    return false
+end
+
+-- Swipe vertical / teclas: desplaza la nota o la cita (la que esté bajo el dedo; sin posición, la cita)
+function ReviewView:_scroll(dir, pos)
+    local nr, nw = self._note_rect, self.widgets and self.widgets.note
+    if pos and nr and nw and pos:intersectWith(nr) then
+        self:_scrollBy("note", dir)
+        return
+    end
+    self:_scrollBy("quote", dir)
+end
+
+-- Toques de las barras grises de la cita / nota: el controlador es el compartido de ps_pagebar.lua
+function ReviewView:_barCtl(key)
+    self._bar_ctls = self._bar_ctls or {}
+    local c = self._bar_ctls[key]
+    if not c then
+        c = PageBar.controller({
+            state = function() return self["_" .. key .. "_bar"] end,
+            go = function(page, prev)
+                self:_scrollBy(key, page > prev and 1 or -1, math.abs(page - prev))
+            end,
+        })
+        self._bar_ctls[key] = c
+    end
+    return c
+end
+
+-- Manda un gesto (touch / tap / drag / release / swipe) a las barras; true si alguna lo consumió
+function ReviewView:_barRoute(method, ges, ...)
+    for _i, key in ipairs({ "quote", "note" }) do
+        if self["_" .. key .. "_bar"] then
+            local ctl = self:_barCtl(key)
+            if ctl[method](ctl, ges, ...) then return true end
+        end
+    end
+    return false
+end
+
+function ReviewView:onTouch(_arg, ges)
+    self:_barRoute("touch", ges)   -- marca si el dedo bajó sobre una barra (nunca consume)
+    return false
+end
+
+function ReviewView:onPan(_arg, ges)
+    if self._closed or self._summary_mode then return false end
+    return self:_barRoute("drag", ges, false)
+end
+
+function ReviewView:onPanRelease(_arg, _ges)
+    return self:_barRoute("release")
 end
 
 -- ---------- Teclas (dispositivos sin pantalla táctil / con botones) ----------
@@ -781,7 +835,7 @@ end
 function ReviewView:_scrollKey(dir)
     local q = self._quote
     if q and self._quote_rect and #q.lines > q.vis then
-        local can = (dir > 0) and (q.first < #q.lines - q.vis + 1) or (dir < 0 and q.first > 1)
+        local can = (dir > 0) and (q.first < PageBar.lastFirst(#q.lines, q.vis)) or (dir < 0 and q.first > 1)
         if can then self:_scroll(dir); return end
     end
     local nr = self._note_rect
@@ -1019,8 +1073,12 @@ function ReviewView:_paintContent(bb)
 
     -- Cita como en el panel de detalles: cada línea con su fondo de color (resaltado), invertida
     -- (blanco sobre negro), subrayada o tachada, según el tipo de la anotación
+    self._quote_bar, self._note_bar = nil, nil
     if self._quote and self._quote_h > 0 then
         local q = self._quote
+        -- Primera línea alineada a páginas enteras (la última página puede quedar corta)
+        q.first = math.max(1, math.min(PageBar.firstOf(PageBar.pageOf(q.first, q.vis), q.vis),
+            PageBar.lastFirst(#q.lines, q.vis)))
         local etype = self.display.quote_type or "normal"
         local ql, ql_inv = self.widgets.qline, self.widgets.qline_inv
         local hl_color
@@ -1051,12 +1109,11 @@ function ReviewView:_paintContent(bb)
                 end
             end
         end
-        -- Zona del swipe y triangulitos de scroll (en el margen derecho, como en el panel de detalle)
+        -- Zona del swipe y barra gris paginada (en el margen derecho, como en el panel de detalle)
         self._quote_rect = Geom:new{ x = cx, y = cy, w = cw + self.pad, h = self._quote_h }
         if #q.lines > q.vis then
-            local gw, gh = S(10), S(6)
-            paintScrollMarks(bb, cx + cw + math.floor((self.pad - gw) / 2), cy, gw, gh, self._quote_h,
-                q.first > 1, (q.first + q.vis - 1) < #q.lines)
+            self._quote_bar = self:_paintPageBar(bb, cx, cw, cy, self._quote_h,
+                PageBar.pageOf(q.first, q.vis), PageBar.pages(#q.lines, q.vis))
         end
         cy = cy + self._quote_h + S(10)
     else
@@ -1072,14 +1129,21 @@ function ReviewView:_paintContent(bb)
         local okv, vis, all, vtop = pcall(function()
             return nw:getVisLineCount(), nw:getAllLineCount(), nw.virtual_line_num
         end)
-        if okv and vis and all and vtop and all > vis then
-            local gw, gh = S(10), S(6)
-            paintScrollMarks(bb, cx + cw + math.floor((self.pad - gw) / 2), cy, gw, gh, self._note_h,
-                vtop > 1, (vtop + vis - 1) < all)
+        if okv and vis and vis > 0 and all and vtop and all > vis then
+            self._note_bar = self:_paintPageBar(bb, cx, cw, cy, self._note_h,
+                PageBar.pageOf(vtop, vis), PageBar.pages(all, vis))
         end
     else
         self._note_rect = nil
     end
+end
+
+-- Barra gris paginada en el margen derecho de la cita / nota: la misma de todo el plugin (ps_pagebar.lua);
+-- devuelve su estado (con la zona tocable) para los gestos
+function ReviewView:_paintPageBar(bb, cx, cw, y, h, page, pages)
+    local m = PageBar.px(self.S)
+    return PageBar.paint(bb, cx + cw + math.floor((self.pad - m.bar_w) / 2), y, m.bar_w, h, page, pages,
+        m.min_thumb, m.hit)
 end
 
 -- Pantalla final "SESSION COMPLETE!": título, cantidad de tarjetas, desglose Again/Good/Easy,

@@ -850,6 +850,30 @@ function ScrubberSettings:swipeUpLabel()
     return _("Off")
 end
 
+-- Dónde abre el Pin Browser: en el visor (por defecto) o directo en la galería
+function ScrubberSettings:pinBrowserOpenLabel()
+    local cur = self:readSetting("page_scrubber_pin_browser_open_in", "viewer")
+    return cur == "gallery" and _("Gallery") or _("Viewer")
+end
+
+-- Esquina actual del Pin Browser
+function ScrubberSettings:pinBrowserPositionLabel()
+    local cur = self:readSetting("page_scrubber_pin_browser_position", "bottom_right")
+    if cur == "top_left" then return _("Top left") end
+    if cur == "top_right" then return _("Top right") end
+    if cur == "bottom_left" then return _("Bottom left") end
+    return _("Bottom right")
+end
+
+-- Esquina actual del Quick Menu cuando se abre por gesto
+function ScrubberSettings:quickMenuPositionLabel()
+    local cur = self:readSetting("page_scrubber_quick_menu_position", "top_right")
+    if cur == "top_left" then return _("Top left") end
+    if cur == "bottom_right" then return _("Bottom right") end
+    if cur == "bottom_left" then return _("Bottom left") end
+    return _("Top right")
+end
+
 -- Estilo actual del título del libro (mismos alias que normaliza la página "title_bg")
 function ScrubberSettings:titleStyleLabel()
     local raw = self:readSetting("page_scrubber_title_bg", "none")
@@ -858,6 +882,7 @@ function ScrubberSettings:titleStyleLabel()
     if raw == "translucent" or raw == "opacity" or raw == "semi_transparent" then return _("Translucent") end
     if raw == "aura" or raw == "off" then return _("Aura") end
     if raw == "bar" or raw == "kindle_bar" then return _("Bar") end
+    if raw == "panel" then return _("Panel") end
     return _("None")
 end
 
@@ -956,6 +981,23 @@ function ScrubberSettings:getPageDefinition(page_id)
                     disabled = not qm_enabled,
                 },
                 {
+                    text = _("Position"),
+                    value = self:quickMenuPositionLabel(),
+                    icon = "picture-in-picture-2.svg",
+                    kind = "submenu",
+                    target = "quick_menu_position",
+                    disabled = not qm_enabled,
+                },
+                {
+                    text = _("Size"),
+                    value = self:sizeLabel("page_scrubber_quick_menu_size", "medium"),
+                    icon = "search.svg",
+                    kind = "submenu",
+                    target = "quick_menu_size",
+                    disabled = not qm_enabled,
+                },
+                {
+                    section = _("Customize"),
                     text = _("Favorite Fonts"),
                     icon = "droplet.svg",
                     kind = "submenu",
@@ -993,6 +1035,97 @@ function ScrubberSettings:getPageDefinition(page_id)
                     val = "typo",
                     checked = (cur == "typo"),
                 },
+            }
+        }
+
+    elseif page_id == "quick_menu_position" then
+        local cur = self:readSetting("page_scrubber_quick_menu_position", "top_right")
+        return {
+            title = _("Position"),
+            items = {
+                { section = _("Only when opened by gesture"), text = _("Top right"), icon = nil, kind = "radio", setting = "page_scrubber_quick_menu_position", val = "top_right", checked = (cur == "top_right") },
+                { text = _("Top left"), icon = nil, kind = "radio", setting = "page_scrubber_quick_menu_position", val = "top_left", checked = (cur == "top_left") },
+                { text = _("Bottom right"), icon = nil, kind = "radio", setting = "page_scrubber_quick_menu_position", val = "bottom_right", checked = (cur == "bottom_right") },
+                { text = _("Bottom left"), icon = nil, kind = "radio", setting = "page_scrubber_quick_menu_position", val = "bottom_left", checked = (cur == "bottom_left") },
+            }
+        }
+
+    elseif page_id == "popups_pin_browser" then
+        return {
+            title = _("Pin Browser menu"),
+            items = {
+                {
+                    text = _("Position of pin browser menu"),
+                    value = self:pinBrowserPositionLabel(),
+                    icon = "picture-in-picture-2.svg",
+                    kind = "submenu",
+                    target = "pin_browser_pos",
+                },
+                {
+                    text = _("Size of pin browser menu"),
+                    value = self:sizeLabel("page_scrubber_pin_browser_size", "medium"),
+                    icon = "search.svg",
+                    kind = "submenu",
+                    target = "pin_browser_size",
+                },
+                {
+                    text = _("Open in"),
+                    value = self:pinBrowserOpenLabel(),
+                    icon = "gallery.svg",
+                    kind = "submenu",
+                    target = "pin_browser_open",
+                },
+                {
+                    -- Los botones bookmark / pin junto a la galería, en la misma pastilla de arriba
+                    text = _("Filter buttons"),
+                    icon = "list-filter.svg",
+                    kind = "toggle",
+                    setting = "page_scrubber_pin_browser_filters",
+                    default = false,
+                },
+            }
+        }
+
+    elseif page_id == "quick_menu_size" then
+        local cur = self:readSetting("page_scrubber_quick_menu_size", "medium")
+        return {
+            title = _("Size"),
+            items = {
+                { text = _("Medium"), icon = nil, kind = "radio", setting = "page_scrubber_quick_menu_size", val = "medium", checked = (cur ~= "large") },
+                { text = _("Large"), icon = nil, kind = "radio", setting = "page_scrubber_quick_menu_size", val = "large", checked = (cur == "large") },
+            }
+        }
+
+    elseif page_id == "pin_browser_size" then
+        local cur = self:readSetting("page_scrubber_pin_browser_size", "medium")
+        return {
+            title = _("Size of pin browser menu"),
+            items = {
+                { text = _("Small"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_size", val = "small", checked = (cur == "small") },
+                { text = _("Medium"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_size", val = "medium", checked = (cur == "medium") },
+                { text = _("Large"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_size", val = "large", checked = (cur == "large") },
+            }
+        }
+
+    elseif page_id == "pin_browser_open" then
+        local cur = self:readSetting("page_scrubber_pin_browser_open_in", "viewer")
+        return {
+            title = _("Open in"),
+            items = {
+                { text = _("Viewer"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_open_in", val = "viewer", checked = (cur == "viewer") },
+                { text = _("Gallery"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_open_in", val = "gallery", checked = (cur == "gallery") },
+            }
+        }
+
+    elseif page_id == "pin_browser_pos" then
+        local cur = self:readSetting("page_scrubber_pin_browser_position", "bottom_right")
+        return {
+            title = _("Position of pin browser menu"),
+            items = {
+                { text = _("Top right"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_position", val = "top_right", checked = (cur == "top_right") },
+                { text = _("Top left"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_position", val = "top_left", checked = (cur == "top_left") },
+                { text = _("Bottom right"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_position", val = "bottom_right", checked = (cur == "bottom_right") },
+                { text = _("Bottom left"), icon = nil, kind = "radio", setting = "page_scrubber_pin_browser_position", val = "bottom_left", checked = (cur == "bottom_left") },
             }
         }
 
@@ -1288,6 +1421,13 @@ function ScrubberSettings:getPageDefinition(page_id)
                     value = (sel_on or notes_on) and _("On") or _("Off"),
                 },
                 {
+                    text = _("Pin Browser menu"),
+                    icon = "pin.svg",
+                    kind = "submenu",
+                    target = "popups_pin_browser",
+                    value = self:pinBrowserPositionLabel(),
+                },
+                {
                     section = _("Swipe up"),
                     text = _("Swipe up to"),
                     value = self:swipeUpLabel(),
@@ -1357,7 +1497,7 @@ function ScrubberSettings:getPageDefinition(page_id)
                 {
                     text = _("Position of selection menu"),
                     value = ({ right_v = _("Right (Vertical)"), left_v = _("Left (Vertical)"), bottom_h = _("Bottom (Horizontal)"), center_h = _("Center (Horizontal)"), auto_h = _("Auto (follows selection)") })[self:readSetting("page_scrubber_sel_menu_position", "right_v")] or "",
-                    icon = "square-arrow-right-enter.svg",
+                    icon = "picture-in-picture-2.svg",
                     kind = "submenu",
                     target = "sel_pos",
                     disabled = not sel_enabled,
@@ -1730,6 +1870,8 @@ function ScrubberSettings:getPageDefinition(page_id)
             cur = "aura"
         elseif raw == "bar" or raw == "kindle_bar" then
             cur = "bar"   -- "kindle_bar" era el nombre anterior de este estilo
+        elseif raw == "panel" then
+            cur = "panel"
         elseif raw == "none" or raw == false or raw == "false" or raw == 0 then
             cur = "none"
         end
@@ -1744,6 +1886,22 @@ function ScrubberSettings:getPageDefinition(page_id)
                     setting = "page_scrubber_title_bg",
                     val = "none",
                     checked = (cur == "none"),
+                },
+                {
+                    text = _("Bar"),
+                    icon = nil,
+                    kind = "radio",
+                    setting = "page_scrubber_title_bg",
+                    val = "bar",
+                    checked = (cur == "bar"),
+                },
+                {
+                    text = _("Panel"),
+                    icon = nil,
+                    kind = "radio",
+                    setting = "page_scrubber_title_bg",
+                    val = "panel",
+                    checked = (cur == "panel"),
                 },
                 {
                     text = _("With border"),
@@ -1777,14 +1935,6 @@ function ScrubberSettings:getPageDefinition(page_id)
                     val = "aura",
                     checked = (cur == "aura"),
                 },
-                {
-                    text = _("Bar"),
-                    icon = nil,
-                    kind = "radio",
-                    setting = "page_scrubber_title_bg",
-                    val = "bar",
-                    checked = (cur == "bar"),
-                },
             }
         }
     end
@@ -1794,7 +1944,7 @@ end
 
 function ScrubberSettings:calculateGlobalCardWidth()
     local sw = Screen:getWidth()
-    local pages = { "main", "layout", "appearance", "quick_menu", "quick_menu_start_tab", "favorite_fonts", "choose_wallpaper", "title_bg", "rounded_style", "popups", "popups_reading", "swipe_up", "dict_buttons", "dict_text_size", "sel_buttons", "sel_pos", "sel_size", "review", "advanced", "scrubber_actions", "actions_launcher" }
+    local pages = { "main", "layout", "appearance", "quick_menu", "quick_menu_start_tab", "quick_menu_position", "quick_menu_size", "pin_browser_pos", "favorite_fonts", "choose_wallpaper", "title_bg", "rounded_style", "popups", "popups_reading", "popups_pin_browser", "pin_browser_size", "pin_browser_open", "swipe_up", "dict_buttons", "dict_text_size", "sel_buttons", "sel_pos", "sel_size", "review", "advanced", "scrubber_actions", "actions_launcher" }
     local max_item_w = 0
 
     for _i, pid in ipairs(pages) do

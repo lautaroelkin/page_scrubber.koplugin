@@ -13,6 +13,7 @@ local Geom            = require("ui/geometry")
 local GestureRange    = require("ui/gesturerange")
 local InputContainer  = require("ui/widget/container/inputcontainer")
 local InfoMessage     = require("ps_dialogs").InfoMessage
+local PageBar         = require("ps_pagebar")   -- barra gris paginada (la del diccionario flotante)
 local InputDialog     = require("ui/widget/inputdialog")
 local Size            = require("ui/size")
 local TextWidget      = require("ui/widget/textwidget")
@@ -4323,6 +4324,7 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
     self._details_nav_dimens = nil
     self._details_quote_dimen = nil
     self._details_note_dimen = nil
+    self._details_bars = {}
     self._details_filter_dimens = nil
     self._details_link_dimen = nil
     self._details_back_dimen = nil
@@ -4396,22 +4398,24 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
         return ent.w
     end
 
+    -- Barra gris paginada en el margen derecho del bloque de texto. Es la MISMA de todo el plugin (ps_pagebar.lua:
+    -- dibujo, medidas, zona tocable y toques); acá solo se la ubica y se guarda su estado para los gestos
+    local function draw_bar(key, page, pages, bx, by, bw, bh)
+        local m = PageBar.px(S)
+        local gx = bx + bw - pad + math.floor((pad - m.bar_w) / 2)
+        local st = PageBar.paint(bb, gx, by, m.bar_w, bh, page, pages, m.min_thumb, m.hit)
+        if st then
+            self._details_bars = self._details_bars or {}
+            self._details_bars[key] = { st = st }
+        end
+    end
+
     local function scroll_marks(wdg, bx, by, bw, bh)
         local okv, vis, all, vtop = pcall(function()
             return wdg:getVisLineCount(), wdg:getAllLineCount(), wdg.virtual_line_num
         end)
-        if okv and vis and all and vtop and all > vis then
-            local gw, gh = S(10), S(6)
-            local gx = bx + bw - pad + math.floor((pad - gw) / 2)
-            if vtop > 1 then
-                for row = 0, gh - 1 do
-                    local rw = math.max(1, math.floor(gw * (row + 1) / gh + 0.5))
-                    bb:paintRect(gx + math.floor((gw - rw) / 2), by + row, rw, 1, BLACK)
-                end
-            end
-            if vtop + vis - 1 < all then
-                self:_paintChevronDown(bb, gx, by + bh - gh, gw, gh, BLACK)
-            end
+        if okv and vis and vis > 0 and all and vtop and all > vis then
+            draw_bar("note", PageBar.pageOf(vtop, vis), PageBar.pages(all, vis), bx, by, bw, bh)
         end
         return okv and vtop or 1
     end
@@ -4627,6 +4631,10 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
     if has_note and note_icon then note_icon_h = note_icon:getSize().h end
 
     -- Lineas del resaltado (se cortan a mano para poder pintar el fondo de cada linea)
+    -- Columna del highlight y de la nota: arranca casi en el borde izquierdo de la fecha (sin la sangría del
+    -- ícono, que le quitaba demasiado lugar a un panel tan corto de ancho) y deja un pequeño aire a los dos lados
+    local q_inset = S(6)
+    local q_x, q_w = ix + pad + q_inset, text_w - q_inset * 2
     local qc, qlh, ql, qinv = nil, 0, nil, nil
     if data.quote then
         if not self._tw_details_qline then
@@ -4636,17 +4644,34 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
         ql, qinv = self._tw_details_qline, self._tw_details_qline_inv
         ql.text = nil; ql:setText("Ag")
         qlh = ql:getSize().h
-        local qkey = data.quote .. "\1" .. tostring(col_w) .. "\1" .. tostring(small)
+        local qkey = data.quote .. "\1" .. tostring(q_w) .. "\1" .. tostring(small)
         if not self._details_qcache or self._details_qcache.key ~= qkey then
             if not self._tw_details_measure then
                 self._tw_details_measure = TextWidget:new{ text = "Ag", face = Font:getFace("cfont", small), bold = true, fgcolor = BLACK }
             end
             local m = self._tw_details_measure
             local function measure(str) m.text = nil; m:setText(str); return m:getSize().w end
-            local lines = wrap_text(measure, data.quote, col_w)
+            local lines = wrap_text(measure, data.quote, q_w)
             local widths = {}
             for i, ln in ipairs(lines) do widths[i] = (ln == "") and 0 or measure(ln) end
-            self._details_qcache = { key = qkey, lines = lines, widths = widths }
+            -- Texto justificado: las líneas que siguen en el mismo párrafo se estiran hasta el ancho de la
+            -- columna repartiendo el espacio entre las palabras (la última línea de cada párrafo queda a la izquierda)
+            local just = {}
+            for i, ln in ipairs(lines) do
+                local nxt = lines[i + 1]
+                if ln ~= "" and nxt and nxt ~= "" and widths[i] >= q_w * 0.7 then
+                    local words, ws, sum = {}, {}, 0
+                    for wd in ln:gmatch("%S+") do
+                        words[#words + 1] = wd
+                        ws[#ws + 1] = measure(wd)
+                        sum = sum + ws[#ws]
+                    end
+                    if #words >= 2 and sum < q_w then
+                        just[i] = { words = words, ws = ws, gap = (q_w - sum) / (#words - 1) }
+                    end
+                end
+            end
+            self._details_qcache = { key = qkey, lines = lines, widths = widths, just = just }
             self._details_quote_first = 1
         end
         qc = self._details_qcache
@@ -4654,17 +4679,7 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
 
     local function draw_marks(first, vis, total, bx, by, bw, bh)
         if total <= vis then return end
-        local gw, gh = S(10), S(6)
-        local gx = bx + bw - pad + math.floor((pad - gw) / 2)
-        if first > 1 then
-            for row = 0, gh - 1 do
-                local rw = math.max(1, math.floor(gw * (row + 1) / gh + 0.5))
-                bb:paintRect(gx + math.floor((gw - rw) / 2), by + row, rw, 1, BLACK)
-            end
-        end
-        if first + vis - 1 < total then
-            self:_paintChevronDown(bb, gx, by + bh - gh, gw, gh, BLACK)
-        end
+        draw_bar("quote", PageBar.pageOf(first, vis), PageBar.pages(total, vis), bx, by, bw, bh)
     end
 
     if (data.quote or has_note) and avail >= small_lh then
@@ -4673,7 +4688,7 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
         local space = avail - div_space - note_hdr
         local total_l = qc and #qc.lines or 0
         local nat_q = total_l * qlh
-        local nat_n = has_note and get_tbw("note_nat", data.note, col_w, nil, small, true):getSize().h or 0
+        local nat_n = has_note and get_tbw("note_nat", data.note, q_w, nil, small, true):getSize().h or 0
 
         local q_h, n_h = nat_q, nat_n
         local limited = false
@@ -4696,7 +4711,8 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
                 vis = math.max(1, math.floor(q_h / qlh))
                 q_h = vis * qlh
             end
-            local first = math.max(1, math.min(self._details_quote_first or 1, math.max(1, total_l - vis + 1)))
+            local first = PageBar.firstOf(PageBar.pageOf(self._details_quote_first or 1, vis), vis)
+            first = math.max(1, math.min(first, PageBar.lastFirst(total_l, vis)))
             self._details_quote_first = first
             self._details_quote_st = { first = first, vis = vis, total = total_l }
 
@@ -4707,23 +4723,36 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
                 if okc and CFM and CFM.resolveColor then hl_color = CFM.resolveColor(data.quote_color or "yellow") end
                 hl_color = hl_color or GRAY
             end
+            local function paint_qline(w, ln, jl, x, y)
+                if jl then
+                    local px = x
+                    for k, word in ipairs(jl.words) do
+                        w.text = nil; w:setText(word)
+                        w:paintTo(bb, math.floor(px + 0.5), y)
+                        px = px + jl.ws[k] + jl.gap
+                    end
+                else
+                    w.text = nil; w:setText(ln); w:paintTo(bb, x, y)
+                end
+            end
             for i = 0, vis - 1 do
                 local li = first + i
                 local ln = qc.lines[li]
                 if not ln then break end
-                local lw = qc.widths[li]
+                local jl = qc.just and qc.just[li]
+                local lw = jl and q_w or qc.widths[li]
                 local ly = cy + i * qlh
                 if ln ~= "" then
                     if etype == "invert" then
-                        bb:paintRect(col_x, ly, lw, qlh, BLACK)
-                        qinv.text = nil; qinv:setText(ln); qinv:paintTo(bb, col_x, ly)
+                        bb:paintRect(q_x, ly, lw, qlh, BLACK)
+                        paint_qline(qinv, ln, jl, q_x, ly)
                     else
-                        if etype == "normal" then paint_color_rect(bb, col_x, ly, lw, qlh, hl_color) end
-                        ql.text = nil; ql:setText(ln); ql:paintTo(bb, col_x, ly)
+                        if etype == "normal" then paint_color_rect(bb, q_x, ly, lw, qlh, hl_color) end
+                        paint_qline(ql, ln, jl, q_x, ly)
                         if etype == "underline" then
-                            paint_color_rect(bb, col_x, ly + qlh - S(3), lw, S(2), hl_color)
+                            paint_color_rect(bb, q_x, ly + qlh - S(3), lw, S(2), hl_color)
                         elseif etype == "strikethrough" then
-                            paint_color_rect(bb, col_x, ly + math.floor(qlh / 2), lw, S(2), hl_color)
+                            paint_color_rect(bb, q_x, ly + math.floor(qlh / 2), lw, S(2), hl_color)
                         end
                     end
                 end
@@ -4740,12 +4769,12 @@ function PageScrubber:_paintDetailsPanelInner(bb, x, y, w, h, radius, thick, ful
         if has_note then
             -- Icono del lapiz alineado con el capitulo; el texto de la nota va en la linea de abajo
             if note_icon then
-                note_icon:paintTo(bb, col_x, cy)
+                note_icon:paintTo(bb, q_x, cy)
                 cy = cy + note_icon_h + S(4)
             end
-            local nw = limited and get_tbw("note", data.note, col_w, n_h, small, true)
-                       or get_tbw("note_nat", data.note, col_w, nil, small, true)
-            nw:paintTo(bb, col_x, cy)
+            local nw = limited and get_tbw("note", data.note, q_w, n_h, small, true)
+                       or get_tbw("note_nat", data.note, q_w, nil, small, true)
+            nw:paintTo(bb, q_x, cy)
             self._details_note_dimen = Geom:new{ x = ix, y = cy, w = iw, h = n_h }
             self._details_note_tbw = nw
             if limited then scroll_marks(nw, ix, cy, iw, n_h) end
@@ -4927,23 +4956,73 @@ function PageScrubber:_detailsStep(key, goto_idx)
     UIManager:setDirty(self, "ui", self.dimen)
 end
 
-function PageScrubber:_scrollDetails(dir, pos)
-    if pos and self._details_note_dimen and self._details_note_tbw and pos:intersectWith(self._details_note_dimen) then
+-- Desplaza la nota o la cita ("note" / "quote") n páginas: dir 1 = adelante, -1 = atrás
+function PageScrubber:_scrollDetailsBy(which, dir, n)
+    n = math.max(1, n or 1)
+    if which == "note" then
+        if not (self._details_note_dimen and self._details_note_tbw) then return false end
         pcall(function()
-            if dir > 0 then self._details_note_tbw:scrollDown() else self._details_note_tbw:scrollUp() end
+            for _i = 1, n do
+                if dir > 0 then self._details_note_tbw:scrollDown() else self._details_note_tbw:scrollUp() end
+            end
         end)
         UIManager:setDirty(self, "ui", self._details_note_dimen)
-        return
+        return true
     end
     local st = self._details_quote_st
-    if pos and st and self._details_quote_dimen and pos:intersectWith(self._details_quote_dimen) and st.total > st.vis then
-        local step = math.max(1, st.vis - 1)
+    if st and self._details_quote_dimen and st.total > st.vis then
+        -- Una página entera por vez (sin solapar líneas): en e-ink no hay animación del scroll
+        local step = math.max(1, st.vis) * n
         local first = self._details_quote_first or 1
-        if dir > 0 then first = math.min(st.total - st.vis + 1, first + step)
+        if dir > 0 then first = math.min(PageBar.lastFirst(st.total, st.vis), first + step)
         else first = math.max(1, first - step) end
         self._details_quote_first = first
         UIManager:setDirty(self, "ui", self._details_quote_dimen)
+        return true
     end
+    return false
+end
+
+-- Swipe vertical sobre la nota o la cita: desplaza la que esté bajo el dedo
+function PageScrubber:_scrollDetails(dir, pos)
+    if not pos then return end
+    if self._details_note_dimen and self._details_note_tbw and pos:intersectWith(self._details_note_dimen) then
+        self:_scrollDetailsBy("note", dir)
+        return
+    end
+    if self._details_quote_dimen and pos:intersectWith(self._details_quote_dimen) then
+        self:_scrollDetailsBy("quote", dir)
+    end
+end
+
+-- Toques de las barras grises del panel de detalle ("note" / "quote"): el controlador es el compartido
+-- de ps_pagebar.lua (tap salta al lugar exacto, arrastre, no se mezcla con los swipes del texto)
+function PageScrubber:_barCtl(key)
+    self._bar_ctls = self._bar_ctls or {}
+    local c = self._bar_ctls[key]
+    if not c then
+        c = PageBar.controller({
+            state = function()
+                local b = self._details_bars and self._details_bars[key]
+                return b and b.st
+            end,
+            go = function(page, prev)
+                self:_scrollDetailsBy(key, page > prev and 1 or -1, math.abs(page - prev))
+            end,
+        })
+        self._bar_ctls[key] = c
+    end
+    return c
+end
+
+-- Manda un gesto (touch / tap / drag / release / swipe) a las barras del panel; true si alguna lo consumió
+function PageScrubber:_barRoute(method, ges, ...)
+    if self._view_mode ~= "split" or not self._details_open or not self._details_bars then return false end
+    for key in pairs(self._details_bars) do
+        local ctl = self:_barCtl(key)
+        if ctl[method](ctl, ges, ...) then return true end
+    end
+    return false
 end
 
 function PageScrubber:_paintSplitView(bb, title_strip_y, title_strip_h)
@@ -7392,10 +7471,13 @@ function PageScrubber:_paintToImpl(bb, x, y)
                 local title_x = pad
                 local pill_mode = "none"
                 local title_bar = false
+                local title_panel = false
                 if G_reader_settings then
                     local s_val = G_reader_settings:readSetting("page_scrubber_title_bg")
                     if s_val == "bar" or s_val == "kindle_bar" then
                         title_bar = true
+                    elseif s_val == "panel" then
+                        title_panel = true
                     elseif s_val == "border" or s_val == true or s_val == "true" or s_val == 1 then
                         pill_mode = "border"
                     elseif s_val == "no_border" or s_val == "borderless" then
@@ -7409,7 +7491,23 @@ function PageScrubber:_paintToImpl(bb, x, y)
                     end
                 end
 
-                if title_bar then
+                if title_panel then
+                    -- Panel del buscador dado vuelta: hoja blanca de ancho completo pegada a la barra superior, con borde
+                    -- negro a los costados y abajo y las esquinas de abajo redondeadas (arriba queda pegada y recta)
+                    local tsz = self.tw_booktitle:getSize()
+                    local panel_top = self._bar_top_y or (self._booktitle_y - S(14))
+                    local panel_bot = self._booktitle_y + tsz.h + S(8)
+                    local panel_h = panel_bot - panel_top
+                    local border = S(2)
+                    local radius = math.min(S(14), math.floor(panel_h / 2))
+                    -- Esquinas de arriba rectas y las de abajo redondeadas (paintCornerRect: tl, tr, bl, br)
+                    paintCornerRect(bb, 0, panel_top, sw, panel_h, radius, Blitbuffer.COLOR_BLACK, false, false, true, true)
+                    paintCornerRect(bb, border, panel_top, sw - border * 2, panel_h - border, math.max(1, radius - border), Blitbuffer.COLOR_WHITE, false, false, true, true)
+                    -- Titulo centrado en vertical dentro del panel (sin contar el borde de abajo)
+                    local title_y = panel_top + math.floor(((panel_h - border) - tsz.h) / 2)
+                    self.tw_booktitle.fgcolor = Blitbuffer.COLOR_BLACK
+                    self.tw_booktitle:paintTo(bb, title_x, title_y)
+                elseif title_bar then
                     -- Barra blanca de ancho completo desde la linea divisoria de la barra superior
                     -- hasta la altura del titulo, con una linea horizontal en su borde inferior
                     local tsz = self.tw_booktitle:getSize()
@@ -8126,6 +8224,7 @@ function PageScrubber:_gsSetPressed(which, duration)
 end
 
 function PageScrubber:onTouch(_, ges)
+    self:_barRoute("touch", ges)   -- marca si el dedo bajó sobre una barra gris del panel (nunca consume)
     if self._closing or self._view_mode ~= "grid_simple" or not (ges and ges.pos) then return false end
     local which
     if self._gs_close_dimen and ges.pos:intersectWith(self._gs_close_dimen) then
@@ -8463,6 +8562,8 @@ function PageScrubber:onTap(_, ges)
                     return true
                 end
             end
+            -- Barra gris de la cita / nota larga: tocar un lugar de la barra salta a esa página
+            if self:_barRoute("tap", ges) then return true end
             -- Zoom map: tocarlo recentra la vista en ese punto de la imagen
             if self._img_zoom and self._zmap then
                 local fx, fy = self._zmap:hit(ges.pos)
@@ -8964,6 +9065,7 @@ end
 
 function PageScrubber:onPan(_, ges)
     if self._closing or not self._anti_ghost_ready then return true end
+    if self:_barRoute("drag", ges, false) then return true end   -- arrastre de la barra gris del panel
     if self:_imgZoomPan(ges) then return true end
     local on_bar = self._bar_dimen and ges.pos and (ges.pos.y >= self._bar_dimen.y - self.S(10))
     if on_bar and self._slider and self._slider:handlePan(ges) then
@@ -8977,6 +9079,7 @@ end
 function PageScrubber:onPanRelease(_, ges)
     self:_cancelHold()
     if self._closing then return end
+    if self:_barRoute("release") then return true end
     if self:_imgZoomed(ges) then
         self._zoom_pan_last, self._zoom_pan_seen, self._zoom_pan_t = nil, nil, nil
         self:_zoomDirty()
@@ -9063,6 +9166,7 @@ end
 
 function PageScrubber:onSwipe(_, ges)
     if self._closing or not self._anti_ghost_ready then return true end
+    if self:_barRoute("swipe") then return true end   -- el swipe que cierra un arrastre de la barra gris
 
     -- Bloquea swipes accidentales inmediatamente posteriores al arrastre del slider
     local now = os.clock()

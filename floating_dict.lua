@@ -12,6 +12,7 @@ local HorizontalSpan = require("ui/widget/horizontalspan")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
+local PageBar = require("ps_pagebar")   -- la barra gris paginada (una sola implementación para todo el plugin)
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local Event = require("ui/event")
@@ -206,6 +207,10 @@ local function scaleText(px)
     return scale(px + getTextOffset())
 end
 
+-- Un solo gris para todo el relleno del diccionario (píldora del nombre, fichas de íconos y chips): el mismo
+-- que usa el buscador (C_FIELD), así no se ven dos grises distintos lado a lado
+local FIELD_GRAY = Blitbuffer.Color8(0xE8)
+
 -- Tamaño del selection menu (small / medium / large): escala íconos, botones y contorno.
 -- "medium" es el tamaño original.
 local function getSelSizeK()
@@ -344,6 +349,49 @@ local function paintCornerRect(bb, x, y, w, h, r, color, round_tl, round_tr, rou
     end
 end
 
+-- Invierte los colores SOLO dentro de un rectángulo redondeado (mismo arco que paintCornerRect): el botón apretado
+-- queda oscuro con el ícono o texto en blanco, sin ensuciar las esquinas de afuera.
+local function invertRounded(bb, x, y, w, h, r)
+    if w <= 0 or h <= 0 then return end
+    r = math.max(0, math.min(r or 0, math.floor(w / 2), math.floor(h / 2)))
+    for j = 0, h - 1 do
+        local edge = math.min(j, h - 1 - j)
+        local inset = 0
+        if r > 0 and edge < r then
+            local dy = r - edge - 0.5
+            inset = r - math.ceil(math.sqrt(r * r - dy * dy))
+        end
+        bb:invertRect(x + inset, y + j, w - 2 * inset, 1)
+    end
+end
+
+-- Igual que invertRounded, pero solo redondea las esquinas indicadas (c.tl / c.tr / c.bl / c.br). Sirve para que
+-- un botón apretado dentro de una píldora siga la curva de la píldora solo del lado de afuera.
+local function invertCorners(bb, x, y, w, h, r, c)
+    if w <= 0 or h <= 0 then return end
+    c = c or {}
+    r = math.max(0, math.min(r or 0, math.floor(w / 2), math.floor(h / 2)))
+    for j = 0, h - 1 do
+        local il, ir = 0, 0
+        local top_part = j < r
+        local bot_part = (h - 1 - j) < r
+        if r > 0 and (top_part or bot_part) then
+            local edge = top_part and j or (h - 1 - j)
+            local dy = r - edge - 0.5
+            local inset = r - math.ceil(math.sqrt(math.max(0, r * r - dy * dy)))
+            if top_part then
+                if c.tl then il = inset end
+                if c.tr then ir = inset end
+            else
+                if c.bl then il = inset end
+                if c.br then ir = inset end
+            end
+        end
+        local rw = w - il - ir
+        if rw > 0 then bb:invertRect(x + il, y + j, rw, 1) end
+    end
+end
+
 -- ==========================================
 -- TARJETA DICCIONARIO (ADAPTABLE VERTICAL / HORIZONTAL)
 -- ==========================================
@@ -351,8 +399,8 @@ local FloatingCard = WidgetContainer:extend({
     anchor_top = false,
     anchor_left = false,
     is_landscape = false,
-    radius = scale(15),
-    bordersize = math.max(2, scale(2.5)),
+    radius = scale(24),               -- radio como la solapa del table of content (S(24)); contorno más fino
+    bordersize = math.max(2, scale(2)),
     outer_halo = nil,
     content = nil,
 })
@@ -386,7 +434,11 @@ function FloatingCard:paintTo(bb, x, y)
     local b = self.bordersize
     local halo = self._halo or 0
     local r = self.radius
+    local wr = math.max(0, r - b)
 
+    -- Mismo borde que la solapa del table of content: el contorno negro se ve en todos los lados menos en el que
+    -- queda pegado al borde de la pantalla (arriba/abajo en vertical, izquierda/derecha en horizontal); las
+    -- esquinas redondeadas van del lado del libro.
     if self.is_landscape then
         local round_tl = not self.anchor_left
         local round_tr = self.anchor_left
@@ -394,49 +446,39 @@ function FloatingCard:paintTo(bb, x, y)
         local round_br = self.anchor_left
 
         if halo > 0 then
-            local hy = y - b - halo
-            local hh = h + (b + halo) * 2
-            paintCornerRect(bb, x, hy, w, hh, r + halo, Blitbuffer.COLOR_WHITE,
+            paintCornerRect(bb, x, y - halo, w, h + halo * 2, r + halo, Blitbuffer.COLOR_WHITE,
                 round_tl, round_tr, round_bl, round_br)
         end
 
         local bk_x = self.anchor_left and x or (x + halo)
         local bk_w = math.max(0, w - halo)
-        local by = y - b
-        local bh = h + (b * 2)
-        paintCornerRect(bb, bk_x, by, bk_w, bh, r, Blitbuffer.COLOR_BLACK,
+        paintCornerRect(bb, bk_x, y, bk_w, h, r, Blitbuffer.COLOR_BLACK,
             round_tl, round_tr, round_bl, round_br)
 
         local wx = self.anchor_left and x or (x + b + halo)
         local ww = math.max(0, w - b - halo)
-        local wr = math.max(0, r - b)
-        paintCornerRect(bb, wx, y, ww, h, wr, Blitbuffer.COLOR_WHITE,
+        paintCornerRect(bb, wx, y + b, ww, math.max(0, h - b * 2), wr, Blitbuffer.COLOR_WHITE,
             round_tl, round_tr, round_bl, round_br)
     else
         local round_top = not self.anchor_top
         local round_bot = self.anchor_top
 
         if halo > 0 then
-            local hx = x - b - halo
-            local hw = w + (b + halo) * 2
-            paintCornerRect(bb, hx, y, hw, h, r + halo, Blitbuffer.COLOR_WHITE,
+            paintCornerRect(bb, x - halo, y, w + halo * 2, h, r + halo, Blitbuffer.COLOR_WHITE,
                 round_top, round_top, round_bot, round_bot)
         end
 
         local bk_y = self.anchor_top and y or (y + halo)
         local bk_h = math.max(0, h - halo)
-        local bx = x - b
-        local bw = w + (b * 2)
-        paintCornerRect(bb, bx, bk_y, bw, bk_h, r, Blitbuffer.COLOR_BLACK, 
+        paintCornerRect(bb, x, bk_y, w, bk_h, r, Blitbuffer.COLOR_BLACK,
             round_top, round_top, round_bot, round_bot)
-        
+
         local wy = self.anchor_top and y or (y + b + halo)
         local wh = math.max(0, h - b - halo)
-        local wr = math.max(0, r - b)
-        paintCornerRect(bb, x, wy, w, wh, wr, Blitbuffer.COLOR_WHITE,
+        paintCornerRect(bb, x + b, wy, math.max(0, w - b * 2), wh, wr, Blitbuffer.COLOR_WHITE,
             round_top, round_top, round_bot, round_bot)
     end
-        
+
     if self[1] then self[1]:paintTo(bb, x, y) end
 end
 
@@ -668,11 +710,15 @@ local function getDictLineHeight(ui)
     return string.format("%.2fem", calc_em)
 end
 
-local function getBaseCss(ui)
+local function getBaseCss(ui, bg_hex)
     local reg, bld, ita, bita = getBookFontPaths(ui)
     local doc_family = getBookFontFamilyName(ui) or "serif"
     local lh = getDictLineHeight(ui)
     local meta_fs = getMetaFontSize(ui)
+    local bg_css = bg_hex
+        and string.format("html, body { background-color: %s !important; }\n.search-content, .search-content * { background-color: transparent !important; }", bg_hex)
+        or ""
+
     return string.format([[
 @font-face { font-family: "BookFont"; src: url("%s"); }
 @font-face { font-family: "BookFont"; src: url("%s"); font-weight: bold; }
@@ -680,6 +726,7 @@ local function getBaseCss(ui)
 @font-face { font-family: "BookFont"; src: url("%s"); font-weight: bold; font-style: italic; }
 
 * { font-family: "BookFont", "%s", serif !important; }
+%s
 
 @page { margin: 0; }
 body { margin: 0; padding: 0 0.2em 0 0; line-height: %s; }
@@ -692,7 +739,7 @@ ol, ul { padding-left: 1.35em; margin-top: 0.18em; margin-bottom: 0.28em; }
 .search-content, .search-content * { font-size: 1.0em !important; line-height: %s !important; color: #000000 !important; }
 .search-content { font-weight: normal !important; }
 .search-content b, .search-content strong { font-weight: bold !important; }
-]], reg, bld, ita, bita, doc_family, lh, lh, meta_fs, lh)
+]], reg, bld, ita, bita, doc_family, bg_css, lh, lh, meta_fs, lh)
 end
 
 local RealFont = require("ui/font")   -- el Font de KOReader sin el ajuste de Text size > Automatic
@@ -757,6 +804,12 @@ local PreviewButton = InputContainer:extend({
     icon_svg = nil, icon_char = nil, text = nil, font_size = nil, width = nil, height = nil, callback = nil, show_parent = nil, always_show_text = false, icon_size = nil, face = nil, bold = nil,
     bg_color = nil, radius = nil, text_pad = nil,   -- relleno redondeado (chips / fichas de íconos)
     horizontal = false, icon_gap = nil,
+    -- Efecto de "apretado" para botones sin relleno (las píldoras flotantes): fondo negro e ícono blanco, igual que
+    -- un botón seleccionado del menú de tap on highlight. press_corners: qué esquinas siguen la curva de la píldora.
+    press_style = false, press_radius = 0, press_corners = nil, press_circle = false,
+    -- flat: sin relleno pero con el marco sin padding vertical (queda del tamaño exacto width x height, p. ej. un
+    -- círculo de solo ícono que al apretarse se invierte entero)
+    flat = false,
 })
 function PreviewButton:init()
     local inner_h = self.height or scale(48)
@@ -845,7 +898,7 @@ function PreviewButton:init()
     
     -- Con relleno (chips / fichas) el marco no suma padding: si no, el alto queda mayor que el ancho y la ficha
     -- sale angosta en vez de cuadrada. Sin relleno se mantiene el padding vertical de siempre.
-    self.frame = FrameContainer:new({ show_parent = self.show_parent, bordersize = 0, padding = self.bg_color and 0 or nil, padding_left = 0, padding_right = 0 })
+    self.frame = FrameContainer:new({ show_parent = self.show_parent, bordersize = 0, padding = (self.bg_color or self.flat) and 0 or nil, padding_left = 0, padding_right = 0 })
         self.frame[1] = btn_content
         self.dimen = self.frame:getSize()
         self[1] = self.frame
@@ -882,8 +935,23 @@ end
     end
 
 function PreviewButton:onTapSelectButton()
-    if self.callback then self.callback(); return true end
-    return false
+    if not self.callback then return false end
+    -- Los botones con relleno (fichas, chips, tres puntos) y los de las píldoras flotantes (press_style) se ven
+    -- apretados un instante antes de actuar
+    if (self.bg_color or self.press_style) and self.dimen and self.show_parent then
+        self._pressed = true
+        UIManager:setDirty(self.show_parent, function() return "ui", self.dimen end)
+        UIManager:scheduleIn(0.1, function()
+            pcall(self.callback)
+            if self._pressed then
+                self._pressed = false
+                UIManager:setDirty(self.show_parent, function() return "ui", self.dimen end)
+            end
+        end)
+        return true
+    end
+    self.callback()
+    return true
 end
 
 -- Relleno redondeado detrás del contenido (solo si el botón trae bg_color)
@@ -892,6 +960,33 @@ function PreviewButton:paintTo(bb, x, y)
         paintCornerRect(bb, x, y, self.dimen.w, self.dimen.h, self.radius or 0, self.bg_color, true, true, true, true)
     end
     InputContainer.paintTo(self, bb, x, y)
+    if self._pressed and self.dimen then
+        if self.bg_color then
+            invertRounded(bb, x, y, self.dimen.w, self.dimen.h, self.radius or 0)
+        elseif self.press_circle then
+            local d = math.min(self.dimen.w, self.dimen.h)
+            local cx = x + math.floor((self.dimen.w - d) / 2)
+            local cy = y + math.floor((self.dimen.h - d) / 2)
+            invertRounded(bb, cx, cy, d, d, math.floor(d / 2))
+        elseif self.press_style then
+            invertCorners(bb, x, y, self.dimen.w, self.dimen.h, self.press_radius or 0, self.press_corners)
+        end
+    end
+end
+
+-- Activa el efecto de apretado en los botones de una píldora. grid_pos(i) devuelve, para el botón i: fila, columna,
+-- y la cantidad total de filas y de columnas de la grilla (así sabemos qué esquinas toca la píldora: una fila o
+-- columna más corta no llega a la esquina de la derecha / de abajo).
+local function applyPressEffect(btns, grid_pos, radius)
+    for i, b in ipairs(btns) do
+        local r, c, nr, nc = grid_pos(i)
+        b.press_style = true
+        b.press_radius = radius
+        b.press_corners = {
+            tl = (r == 1 and c == 1), tr = (r == 1 and c == nc),
+            bl = (r == nr and c == 1), br = (r == nr and c == nc),
+        }
+    end
 end
 
 -- Los plugins externos (p. ej. Vocabulary builder: "Add to vocabulary" <-> "Remove word") cambian el texto
@@ -919,31 +1014,6 @@ function PreviewButton:setText(text)
     self._text_widget = new_tw
     if group.resetLayout then group:resetLayout() end
     UIManager:setDirty(self.show_parent or "all", function() return "ui", self.dimen end)
-end
-
--- ==========================================
--- HACK DE CURSOR REDONDEADO
--- ==========================================
-local function applyRoundedScrollbar(htmlwidget)
-    local original_paintTo = htmlwidget.paintTo
-    htmlwidget.paintTo = function(self, bb, x, y)
-        local sb = self.scrollbar
-        self.scrollbar = nil 
-        original_paintTo(self, bb, x, y)
-        self.scrollbar = sb
-        
-        if sb and self.virtual_dimen and self.virtual_dimen.h > self.dimen.h then
-            local max_h = self.dimen.h
-            local max_v = self.virtual_dimen.h
-            local thumb_h = math.max(scale(24), math.floor(max_h * max_h / max_v))
-            local thumb_y = y + math.floor((self.pos / max_v) * max_h)
-            if thumb_y + thumb_h > y + max_h then thumb_y = y + max_h - thumb_h end
-            
-            local sw = scale(6)
-            local sx = x + self.dimen.w - sw - scale(2)
-            paintCornerRect(bb, sx, thumb_y, sw, thumb_h, math.floor(sw/2), Blitbuffer.COLOR_GRAY, true, true, true, true)
-        end
-    end
 end
 
 -- ==========================================
@@ -1270,9 +1340,9 @@ local DictBadgePill = InputContainer:extend({
     show_parent = nil,
 })
 function DictBadgePill:init()
-    local pad_x = scale(8)
-    local pad_y = scale(2)
-    local b = math.max(1, scale(1))
+    local pad_x = scale(16)   -- relleno generoso como la píldora "All" del buscador
+    local pad_y = scale(5)
+    local b = 0
     local max_tw = self.max_width and math.max(scale(16), self.max_width - (pad_x + b) * 2) or nil
     self.tw = TextWidget:new({
         text = self.text,
@@ -1303,7 +1373,7 @@ end
 function DictBadgePill:paintTo(bb, x, y)
     local w, h = self.dimen.w, self.dimen.h
     local r = math.floor(h / 2)
-    local pill_bg = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
+    local pill_bg = FIELD_GRAY
     paintCornerRect(bb, x, y, w, h, r, pill_bg, true, true, true, true)
     self.tw:paintTo(bb, x + self._pad_x, y + self._pad_y)
 end
@@ -1311,12 +1381,152 @@ function DictBadgePill:free()
     if self.tw and self.tw.free then self.tw:free() end
 end
 
+-- Fondo gris del texto del diccionario. Si en el Kindle igual parpadea en negro al cambiar de página,
+-- poné DEF_BOX_USE_GRAY = false y vuelve el fondo blanco de antes (no hay que tocar nada más).
+local DEF_BOX_USE_GRAY = true
+local DEF_BOX_GRAY = DEF_BOX_USE_GRAY and Blitbuffer.Color8(0xF3) or Blitbuffer.COLOR_WHITE
+local DEF_BOX_HEX  = DEF_BOX_USE_GRAY and "#F3F3F3" or "#FFFFFF"
+
+-- En e-ink, ScrollHtmlWidget pide un refresh "partial" al cambiar de página, y en el Kindle ese refresh hace el
+-- flash negro sobre el recuadro gris. Dentro de estas llamadas, todo "partial" se convierte en "ui" (sin flash).
+local _unpack = table.unpack or unpack
+local function withUiRefresh(fn, ...)
+    local orig_setDirty = UIManager.setDirty
+    UIManager.setDirty = function(um, widget, refreshtype, ...)
+        local rt = refreshtype
+        if type(rt) == "function" then
+            local inner = rt
+            rt = function()
+                local t, r, d = inner()
+                if t == "partial" then t = "ui" end
+                return t, r, d
+            end
+        elseif rt == "partial" then
+            rt = "ui"
+        end
+        return orig_setDirty(um, widget, rt, ...)
+    end
+    local res = { pcall(fn, ...) }
+    UIManager.setDirty = orig_setDirty
+    if not res[1] then error(res[2], 0) end
+    return _unpack(res, 2, #res)
+end
+
+local function applyEinkSafeRefresh(w)
+    if not (Device.hasEinkScreen and Device:hasEinkScreen()) then return end
+    for _, name in ipairs({ "handleEvent", "scrollText", "scrollToRatio", "onScrollText" }) do
+        local orig = w[name]
+        if type(orig) == "function" then
+            w[name] = function(self_w, ...)
+                return withUiRefresh(orig, self_w, ...)
+            end
+        end
+    end
+end
+
+local DictButtonPill = WidgetContainer:extend({
+    buttons = nil,
+    height = nil,
+    bg_color = nil,
+})
+function DictButtonPill:init()
+    local items = { align = "center" }
+    local total_w = 0
+    for _, btn in ipairs(self.buttons or {}) do
+        table.insert(items, btn)
+        total_w = total_w + btn:getSize().w
+    end
+    self.row = HorizontalGroup:new(items)
+    local h = self.height or self.row:getSize().h
+    self.dimen = Geom:new({ w = total_w, h = h })
+    self[1] = self.row
+end
+function DictButtonPill:getSize() return self.dimen end
+function DictButtonPill:paintTo(bb, x, y)
+    local w, h = self.dimen.w, self.dimen.h
+    local r = math.floor(h / 2)
+    paintCornerRect(bb, x, y, w, h, r, self.bg_color or FIELD_GRAY, true, true, true, true)
+    if self[1] then self[1]:paintTo(bb, x, y) end
+end
+
+local DefBoxContainer = WidgetContainer:extend({
+    content = nil,
+    width = nil,
+    pad_x = nil,
+    pad_y = nil,
+    radius = nil,
+    bg_color = nil,
+})
+function DefBoxContainer:init()
+    local px = self.pad_x or scale(14)
+    local py = self.pad_y or scale(11)
+    local c_sz = self.content:getSize()
+    local w = self.width or (c_sz.w + px * 2)
+    local h = c_sz.h + py * 2
+    self.dimen = Geom:new({ w = w, h = h })
+    self.frame = FrameContainer:new({
+        padding_left = px,
+        padding_right = px,
+        padding_top = py,
+        padding_bottom = py,
+        bordersize = 0,
+        background = nil,
+        self.content,
+    })
+    self[1] = self.frame
+end
+function DefBoxContainer:getSize() return self.dimen end
+function DefBoxContainer:paintTo(bb, x, y)
+    local w, h = self.dimen.w, self.dimen.h
+    local r = self.radius or scale(14)
+    paintCornerRect(bb, x, y, w, h, r, self.bg_color or DEF_BOX_GRAY, true, true, true, true)
+    if self[1] then self[1]:paintTo(bb, x, y) end
+end
+
 -- ==========================================
 -- TARJETA: PALABRA ÚNICA (DICCIONARIO ORIGINAL)
 -- ==========================================
+-- Píldora flotante con los botones circulares pegada a la palabra, en el texto del libro (como el selection menu).
+-- APAGADA por ahora: los botones van como círculos grises a la derecha del nombre del diccionario. Poné true para
+-- volver a probar la píldora flotante (el resto del código ya está listo).
+local DICT_WORD_PILL = false
+
+-- Cajas de la palabra buscada agrupadas por línea (de arriba hacia abajo): sirven para ubicar los botones
+-- circulares pegados a la palabra, en el texto del libro. Devuelve {} si no hay cajas válidas.
+local function getWordLines(boxes)
+    local out = {}
+    if type(boxes) ~= "table" then return out end
+    local list = {}
+    for _, b in ipairs(boxes) do
+        if type(b) == "table" and type(b.x) == "number" and type(b.y) == "number"
+                and type(b.w) == "number" and type(b.h) == "number" and b.w > 0 and b.h > 0 then
+            table.insert(list, { x = b.x, y = b.y, w = b.w, h = b.h })
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.y ~= b.y then return a.y < b.y end
+        return a.x < b.x
+    end)
+    for _, b in ipairs(list) do
+        local cur = out[#out]
+        local cy = b.y + b.h / 2
+        if cur and cy >= cur.y and cy <= cur.y + cur.h then
+            local x0 = math.min(cur.x, b.x)
+            local y0 = math.min(cur.y, b.y)
+            local x1 = math.max(cur.x + cur.w, b.x + b.w)
+            local y1 = math.max(cur.y + cur.h, b.y + b.h)
+            cur.x, cur.y, cur.w, cur.h = x0, y0, x1 - x0, y1 - y0
+        else
+            table.insert(out, b)
+        end
+    end
+    return out
+end
+
 local FloatingDictionaryPopup = InputContainer:extend({
     text = nil, results = nil, boxes = nil, anchor_top = false, anchor_left = false, is_landscape = false,
     highlight_obj = nil, plugin = nil, current_result_idx = 1,
+    word_card = nil, word_card_rect = nil,
 })
 -- Al tocar una acción, el popup se cierra ANTES de ejecutarla, y al cerrarse borra la
 -- selección de texto (highlight.selected_text = nil). Corremos fn con la selección que
@@ -1429,7 +1639,7 @@ function FloatingDictionaryPopup:init()
                         id = ext.id,
                         icon_svg = nil,
                         text = ext.text or "Plug-in",
-                        font_size = scaleText(12),
+                        font_size = scaleText(13),
                         external_callback = ext.callback,
                         fake_popup = ext.fake_popup,
                     })
@@ -1493,32 +1703,48 @@ function FloatingDictionaryPopup:init()
 
     -- Íconos: fichas cuadradas con relleno gris claro y esquinas redondeadas (mismo gris que la píldora del
     -- diccionario). Tamaño fijo, alineadas a la izquierda con el mismo borde que los chips; no hay rayitas.
-    local tile_bg = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
+    local tile_bg = FIELD_GRAY
     local tile_r = scale(10)
-    local n_icons = #icon_btn_specs
-    local icon_tile = scale(44)
-    local icon_gap = scale(10)
-    local icon_lead = side_pad
-    if n_icons > 0 then
-        local row_w = content_w - side_pad * 2
-        icon_tile = math.min(scale(44), math.floor((row_w - (n_icons - 1) * icon_gap) / n_icons))
+    -- Los botones circulares salen del menú del diccionario: van en una píldora flotante pegada a la palabra,
+    -- en el texto del libro (igual que el selection menu). Solo si no hay dónde ubicarla (sin cajas de la palabra)
+    -- quedan adentro como antes.
+    local word_lines = getWordLines(self.boxes)
+    self.word_card, self.word_card_rect, self._word_card_lines = nil, nil, nil
+    if DICT_WORD_PILL and #icon_btn_specs > 0 and #word_lines > 0 then
+        local ok_card, err_card = pcall(function() self:createWordCard(icon_btn_specs) end)
+        if ok_card and self.word_card then
+            self._word_card_lines = word_lines
+        else
+            self.word_card = nil
+            logger.warn("PageScrubber: no se pudo armar la píldora junto a la palabra, los botones quedan en el diccionario:", err_card)
+        end
+    elseif DICT_WORD_PILL then
+        logger.info("PageScrubber: sin cajas de la palabra (" .. tostring(self.boxes and #self.boxes or "nil")
+            .. ") o sin botones (" .. #icon_btn_specs .. "): los botones quedan en el diccionario")
     end
+    local n_icons = self.word_card and 0 or #icon_btn_specs
+    local icon_tile = scale(38)
+    local icon_gap = 0
+    local icon_lead = side_pad
     local icon_btn_h = icon_tile
-
     local icon_widgets = {}
-    if n_icons > 0 then
-        table.insert(icon_widgets, HorizontalSpan:new({ width = icon_lead }))
-        for idx, spec in ipairs(icon_btn_specs) do
+    local icon_btn_list = {}
+
+    local function buildIconButtons(btn_w, btn_h, icon_sz, as_row)
+        icon_tile, icon_gap, icon_btn_h = btn_w, 0, btn_h
+        icon_widgets, icon_btn_list = {}, {}
+        for _, spec in ipairs(icon_btn_specs) do
             local btn = PreviewButton:new({
                 icon_svg = spec.icon_svg,
-                icon_size = dynamic_icon_sz,
+                icon_size = icon_sz,
                 text = spec.text,
                 font_size = spec.font_size,
                 face = not spec.icon_svg and getBookFace(ui_instance, spec.font_size or scaleText(12), true) or nil,
-                width = icon_tile, 
-                height = icon_tile, 
-                bg_color = tile_bg,
-                radius = tile_r,
+                width = btn_w,
+                height = btn_h,
+                flat = true,
+                press_style = true,
+                press_circle = true,
                 always_show_text = false,
                 show_parent = self,
                 callback = function()
@@ -1530,22 +1756,27 @@ function FloatingDictionaryPopup:init()
                     end
                 end
             })
-            
+
             if spec.fake_popup and spec.id then
                 spec.fake_popup._real_buttons = spec.fake_popup._real_buttons or {}
                 spec.fake_popup._real_buttons[spec.id] = btn
             end
-            
-            table.insert(icon_widgets, btn)
-            if idx < n_icons and icon_gap > 0 then
-                table.insert(icon_widgets, HorizontalSpan:new({ width = icon_gap }))
-            end
+
+            table.insert(icon_btn_list, btn)
         end
-        -- Relleno a la derecha hasta el ancho total: el VerticalGroup centra a cada hijo, así que una fila más
-        -- angosta que el popup se corría al centro. Con el ancho completo (como las filas de chips) queda a la izquierda.
-        local used_w = icon_lead + n_icons * icon_tile + (n_icons - 1) * icon_gap
-        if content_w > used_w then
-            table.insert(icon_widgets, HorizontalSpan:new({ width = content_w - used_w }))
+
+        if as_row and #icon_btn_list > 0 then
+            local fallback_pill = DictButtonPill:new({
+                buttons = icon_btn_list,
+                height = btn_h,
+                bg_color = FIELD_GRAY,
+            })
+            local used_w = icon_lead + fallback_pill:getSize().w
+            table.insert(icon_widgets, HorizontalSpan:new({ width = icon_lead }))
+            table.insert(icon_widgets, fallback_pill)
+            if content_w > used_w then
+                table.insert(icon_widgets, HorizontalSpan:new({ width = content_w - used_w }))
+            end
         end
     end
 
@@ -1567,17 +1798,31 @@ function FloatingDictionaryPopup:init()
             table.insert(rows_to_render, pair)
         end
 
-        -- Chips: relleno gris claro redondeado, y el MISMO tamaño de letra en todos: el más grande que
-        -- entra en el chip más ajustado (si ni así entra, se corta con "…")
-        local chip_bg = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY
-        local chip_r = scale(10)
+        -- Chips: relleno gris claro redondeado, misma fuente del libro que el resto del diccionario,
+        -- y un tamaño apenas mayor al del nombre del diccionario (badge_fs = base_fs - 6), nunca mayor al actual
+        local chip_bg = FIELD_GRAY
+        local chip_r = math.floor(ext_row_h / 2)   -- cápsula, como la píldora
         local chip_gap = scale(6)
         local chip_text_pad = scale(16)
-        local min_allowed_fs = scaleText(10)
-        local uniform_base_fs = scaleText(14)
+        local dict_auto_btn = isDictAutomatic()
+        local base_fs_btn = getDictBaseFontSize(ui_instance)
+        local has_two_cols = false
         for _, r in ipairs(rows_to_render) do
-            if #r >= 2 then uniform_base_fs = scaleText(13); break end
+            if #r >= 2 then has_two_cols = true; break end
         end
+        local desired_fs = math.max(9, math.floor((base_fs_btn - 4) * getDictFontScale() + 0.5))
+        local min_allowed_fs, cap_fs
+        if dict_auto_btn then
+            desired_fs = math.max(9, math.floor(desired_fs * getScale() + 0.5))
+            cap_fs = math.max(9, math.floor((has_two_cols and 13 or 14) * getScale() + 0.5))
+            min_allowed_fs = math.max(8, math.floor(9 * getScale() + 0.5))
+        else
+            desired_fs = scale(desired_fs)
+            cap_fs = has_two_cols and scaleText(13) or scaleText(14)
+            min_allowed_fs = scaleText(10)
+        end
+        local uniform_base_fs = math.min(desired_fs, cap_fs)
+        min_allowed_fs = math.min(min_allowed_fs, uniform_base_fs)
         local uniform_fs = uniform_base_fs
         for _, txt_row in ipairs(rows_to_render) do
             local cnt = #txt_row
@@ -1587,7 +1832,7 @@ function FloatingDictionaryPopup:init()
             for _, spec in ipairs(txt_row) do
                 local fit = min_allowed_fs
                 for test_fs = uniform_base_fs, min_allowed_fs, -1 do
-                    local test_face = getBookFace(ui_instance, test_fs, false)
+                    local test_face = getBookFace(ui_instance, test_fs, false, dict_auto_btn)
                     local tw = TextWidget:new({ text = spec.text or "Plug-in", face = test_face })
                     local needed_w = tw:getSize().w
                     tw:free()
@@ -1616,7 +1861,7 @@ function FloatingDictionaryPopup:init()
                 local btn_text = spec.text or "Plug-in"
                 local chosen_fs = uniform_fs
 
-                local plugin_face = getBookFace(ui_instance, chosen_fs, false)
+                local plugin_face = getBookFace(ui_instance, chosen_fs, false, dict_auto_btn)
 
                 local btn = PreviewButton:new({
                     icon_svg = nil,
@@ -1730,10 +1975,18 @@ function FloatingDictionaryPopup:init()
     end
     local badge_face = getBookFace(ui_instance, badge_fs, true, dict_auto)
 
+    local badge_max_w = title_avail_w
+    if n_icons > 0 then
+        local min_btns_w = n_icons * scale(28)
+        if title_avail_w >= scale(90) + scale(10) + min_btns_w then
+            badge_max_w = title_avail_w - min_btns_w - scale(10)
+        end
+    end
+
     local dict_badge = DictBadgePill:new({
         text = badge_label,
         face = badge_face,
-        max_width = title_avail_w,
+        max_width = badge_max_w,
         show_parent = self,
         callback = (total_dicts > 1) and function()
             local next_idx = (self.current_result_idx % total_dicts) + 1
@@ -1741,6 +1994,7 @@ function FloatingDictionaryPopup:init()
         end or nil,
     })
     local actual_badge_w = dict_badge:getSize().w
+    local badge_pill_h = dict_badge:getSize().h
 
     local more_svg = getValidSvgPath("more.svg")
 
@@ -1751,6 +2005,9 @@ function FloatingDictionaryPopup:init()
         font_size = scaleText(14),
         width = edit_btn_sz,
         height = edit_btn_sz,
+        flat = true,
+        press_style = true,
+        press_circle = true,
         show_parent = self,
         callback = function()
             local clean_w = (type(cleanWordForLookup) == "function" and cleanWordForLookup(self.text)) or self.text
@@ -1769,30 +2026,64 @@ function FloatingDictionaryPopup:init()
         end
     })
 
-    local spacer_w = math.max(right_gap, title_avail_w - actual_word_w - edit_btn_sz)
-    self.title_row = HorizontalGroup:new({
+    local badge_inline = false
+    local dict_btn_pill = nil
+    if n_icons > 0 then
+        local avail_btn_w = title_avail_w - actual_badge_w - scale(10)
+        local t_in = math.min(scale(36), math.floor(avail_btn_w / n_icons))
+        local inline_icon_sz = math.min(dynamic_icon_sz, badge_pill_h - scale(10))
+        if t_in >= scale(26) then
+            badge_inline = true
+            buildIconButtons(t_in, badge_pill_h, inline_icon_sz, false)
+            dict_btn_pill = DictButtonPill:new({
+                buttons = icon_btn_list,
+                height = badge_pill_h,
+                bg_color = FIELD_GRAY,
+            })
+        else
+            local row_w = content_w - side_pad * 2
+            local t_row = math.min(scale(38), math.floor(row_w / n_icons))
+            buildIconButtons(t_row, badge_pill_h, inline_icon_sz, true)
+        end
+    end
+
+    local title_items = {
         align = "center",
         HorizontalSpan:new({ width = side_pad }),
         self.word_widget,
-        HorizontalSpan:new({ width = spacer_w }),
+        HorizontalSpan:new({ width = math.max(right_gap, title_avail_w - actual_word_w - edit_btn_sz) }),
         edit_btn,
         HorizontalSpan:new({ width = side_pad }),
-    })
+    }
+    self.title_row = HorizontalGroup:new(title_items)
 
-    self.badge_row = HorizontalGroup:new({
+    local badge_items = {
         align = "center",
         HorizontalSpan:new({ width = side_pad }),
         dict_badge,
-        HorizontalSpan:new({ width = math.max(side_pad, content_w - side_pad - actual_badge_w) }),
-    })
+    }
+    if badge_inline and dict_btn_pill then
+        local btns_total_w = dict_btn_pill:getSize().w
+        table.insert(badge_items, HorizontalSpan:new({ width = math.max(scale(8), title_avail_w - actual_badge_w - btns_total_w) }))
+        table.insert(badge_items, dict_btn_pill)
+        table.insert(badge_items, HorizontalSpan:new({ width = side_pad }))
+    else
+        table.insert(badge_items, HorizontalSpan:new({ width = math.max(side_pad, content_w - side_pad - actual_badge_w) }))
+    end
+    self.badge_row = HorizontalGroup:new(badge_items)
 
     local title_row_h = math.max(self.word_widget:getSize().h, edit_btn_sz)
-    local badge_top_gap = scale(5)
-    local badge_h = dict_badge:getSize().h
-    local title_bot_pad = scale(8)
+    local badge_top_gap = scale(6)
+    local badge_h = badge_pill_h
+    local title_bot_pad = scale(10)
 
-    -- Descuenta con precisión matemática todas las filas de cabecera, plugins e iconos existentes
-    local fixed_h = top_pad + title_row_h + badge_top_gap + badge_h + title_bot_pad + scale(12) + bot_pad
+    local def_box_w = content_w - (side_pad * 2)
+    local def_pad_x = scale(18)
+    local def_pad_y = scale(11)
+    local def_box_r = scale(14)
+
+    -- Descuenta con precisión matemática todas las filas de cabecera, recuadro de definición, plugins e iconos
+    local fixed_h = top_pad + title_row_h + badge_top_gap + badge_h + title_bot_pad + (def_pad_y * 2) + scale(12) + bot_pad
     local block_gap = scale(10)   -- aire entre la fila de íconos y los chips
     local chip_gap_v = scale(6)   -- aire entre filas de chips
     local num_text_rows = #text_row_widgets
@@ -1808,16 +2099,20 @@ function FloatingDictionaryPopup:init()
     local safety_pad = self.is_landscape and scale(20) or 0
     local min_reading_h = math.floor(screen_height * 0.40)
     local avail_h = screen_height - fixed_h - safety_pad
-    self.max_html_height = self.is_landscape and math.max(min_reading_h, avail_h) or math.floor(screen_height * 0.35)
+    self.max_html_height = self.is_landscape
+        and math.max(min_reading_h, avail_h)
+        or math.max(scale(40), math.floor(screen_height * 0.35) - (def_pad_y * 2))
 
-    local html_avail_w = content_w - (side_pad * 2)
+    local html_avail_w = def_box_w - (def_pad_x * 2)
+    local def_css = getBaseCss(ui_instance, DEF_BOX_HEX)
     local function makeHtml(h)
         local w = ScrollHtmlWidget:new({
-            html_body = html_body, is_xhtml = true, css = getBaseCss(ui_instance),
+            html_body = html_body, is_xhtml = true, css = def_css,
             default_font_size = getDictFontSize(ui_instance), width = html_avail_w, height = h,
-            scroll_bar_width = scale(6), dialog = self.dialog, highlight_text_selection = true,
+            scroll_bar_width = scale(PageBar.METRICS.bar_w), dialog = self.dialog, highlight_text_selection = true,
         })
-        applyRoundedScrollbar(w)
+        PageBar.attach(w, self, scale)
+        applyEinkSafeRefresh(w)
         return w
     end
 
@@ -1838,9 +2133,18 @@ function FloatingDictionaryPopup:init()
         end
     end
 
+    self.def_box = DefBoxContainer:new({
+        content = self.htmlwidget,
+        width = def_box_w,
+        pad_x = def_pad_x,
+        pad_y = def_pad_y,
+        radius = def_box_r,
+        bg_color = DEF_BOX_GRAY,
+    })
+
     self.html_row = HorizontalGroup:new({
         HorizontalSpan:new({ width = side_pad }),
-        self.htmlwidget,
+        self.def_box,
         HorizontalSpan:new({ width = side_pad })
     })
 
@@ -1888,8 +2192,8 @@ function FloatingDictionaryPopup:init()
         anchor_left = self.anchor_left,
         is_landscape = self.is_landscape,
         content = popup_content,
-        bordersize = math.max(2, scale(2.5)),
-        radius = scale(15)
+        bordersize = math.max(2, scale(2)),
+        radius = scale(24)
     })
 
     local container_w = self.container:getSize().w
@@ -1917,6 +2221,16 @@ function FloatingDictionaryPopup:init()
     end
     
     self.dimen = Geom:new({ x = 0, y = 0, w = screen_width, h = screen_height })
+    
+    -- Botones circulares flotantes junto a la palabra (no forman parte del menú del diccionario)
+    if self.word_card then
+        local ok_place, err_place = pcall(function() self:placeWordCard() end)
+        if not ok_place then
+            logger.warn("PageScrubber: no se pudo ubicar la píldora junto a la palabra:", err_place)
+            self.word_card, self.word_card_rect = nil, nil
+        end
+        self._word_card_lines = nil
+    end
     
     if Device:isTouchDevice() then 
         self.ges_events = { 
@@ -1961,19 +2275,195 @@ function FloatingDictionaryPopup:init()
     end
 end
 
+-- Píldora con los botones del diccionario (X-Ray, Wiki, Translate, AI, Highlight, Search...) con el MISMO diseño
+-- y tamaño que el selection menu (FloatingPillCard + botones sin relleno, tamaño según "Size of selection menu").
+-- createWordCard la arma; placeWordCard la ubica sobre el libro, arriba de la palabra buscada (o abajo si arriba no
+-- hay lugar), siempre en la parte de la pantalla que no tapa la tarjeta del diccionario.
+function FloatingDictionaryPopup:createWordCard(specs)
+    if type(specs) ~= "table" or #specs == 0 then return end
+
+    local screen_width = Screen:getWidth()
+    local ui_instance = self.plugin and self.plugin.ui
+    local raw_fs = getBookRawFontSize(ui_instance) or 26
+    local font_ratio = math.max(0.85, math.min(1.40, raw_fs / 26))
+
+    -- Mismas medidas que la barra horizontal del selection menu
+    local icon_sz = sscale(22)
+    local btn_w = sscale(45)
+    local btn_h = sscale(36)
+    local text_fs = math.floor(scaleText(12) * getSelSizeK() * font_ratio + 0.5)
+    -- Igual que el menú de tap on highlight: botones pegados entre sí y al borde de la píldora, sin separadores
+    local card_pad = 0
+    local card_sep = 0
+
+    local btns = {}
+    for _, spec in ipairs(specs) do
+        local btn = PreviewButton:new({
+            icon_svg = spec.icon_svg,
+            icon_size = icon_sz,
+            text = (not spec.icon_svg) and spec.text or nil,
+            font_size = text_fs,
+            face = (not spec.icon_svg) and getBookFace(ui_instance, text_fs, true) or nil,
+            width = btn_w,
+            height = btn_h,
+            always_show_text = false,
+            show_parent = self,
+            callback = function()
+                if spec.external_callback then
+                    UIManager:close(self)
+                    pcall(spec.external_callback)
+                else
+                    self:invokeNative(spec.action)
+                end
+            end,
+        })
+        if spec.fake_popup and spec.id then
+            spec.fake_popup._real_buttons = spec.fake_popup._real_buttons or {}
+            spec.fake_popup._real_buttons[spec.id] = btn
+        end
+        table.insert(btns, btn)
+    end
+
+    -- slots: cuántos botones entran en la fila completa; si esta tiene menos, se rellena a la derecha para que
+    -- las dos filas midan lo mismo y los botones queden alineados en columnas
+    local function makeRow(from, to, slots)
+        local items = {}
+        for i = from, to do
+            table.insert(items, btns[i])
+        end
+        local missing = (slots or (to - from + 1)) - (to - from + 1)
+        if missing > 0 then
+            table.insert(items, HorizontalSpan:new({ width = missing * btn_w }))
+        end
+        return HorizontalGroup:new(items)
+    end
+
+    local content
+    local total_single_w = card_pad * 2 + (#btns * btn_w) + ((#btns - 1) * card_sep) + scale(6)
+    if total_single_w > screen_width - scale(16) then
+        local per_row = math.ceil(#btns / 2)
+        content = VerticalGroup:new({
+            align = "left",
+            makeRow(1, per_row, per_row),
+            makeRow(per_row + 1, #btns, per_row),
+        })
+    else
+        content = makeRow(1, #btns)
+    end
+
+    local card_radius = math.floor(sscale(10) * font_ratio + 0.5)
+    local card_border = sscale(SEL_BORDER_PX)
+    self.word_card = FloatingPillCard:new({
+        content = content,
+        bordersize = card_border,
+        radius = card_radius,
+    })
+
+    -- Al tocar un botón se ve apretado (negro con ícono blanco) antes de actuar
+    local n = #btns
+    local per_row = math.ceil(n / 2)
+    local two_rows = total_single_w > screen_width - scale(16)
+    applyPressEffect(btns, function(i)
+        if not two_rows then return 1, i, 1, n end
+        if i <= per_row then return 1, i, 2, per_row end
+        return 2, i - per_row, 2, per_row
+    end, math.max(0, card_radius - card_border))
+end
+
+function FloatingDictionaryPopup:placeWordCard()
+    local card = self.word_card
+    local lines = self._word_card_lines
+    if not card or type(lines) ~= "table" or #lines == 0 then return end
+
+    local screen_width = Screen:getWidth()
+    local screen_height = Screen:getHeight()
+    local cs = card:getSize()
+    local w, h = cs.w, cs.h
+
+    -- Zona libre: toda la pantalla menos la tarjeta del diccionario (abajo/arriba en vertical, al costado en horizontal)
+    local rx0, ry0, rx1, ry1 = 0, 0, screen_width, screen_height
+    local pr = self.popup_rect
+    if pr then
+        if self.is_landscape then
+            if pr.x + pr.w / 2 < screen_width / 2 then rx0 = pr.x + pr.w else rx1 = pr.x end
+        else
+            if pr.y + pr.h / 2 < screen_height / 2 then ry0 = pr.y + pr.h else ry1 = pr.y end
+        end
+    end
+
+    local margin = scale(8)
+    local gap = scale(10)
+    -- Con cursores de selección el aro de cada extremo sobresale de la línea: la píldora se corre para no taparlo
+    if self._cursor and SelectionCursor then
+        local ok_r, kr = pcall(SelectionCursor.knobRadius, lines)
+        if ok_r and type(kr) == "number" then gap = math.max(gap, 2 * kr + scale(8)) end
+    end
+
+    local first, last = lines[1], lines[#lines]
+    local top, bottom = first.y, last.y + last.h
+    local function clampx(cx)
+        local min_x = rx0 + margin
+        local max_x = math.max(min_x, rx1 - margin - w)
+        return math.max(min_x, math.min(max_x, math.floor(cx - w / 2 + 0.5)))
+    end
+
+    -- La píldora va del lado contrario al diccionario: con la tarjeta arriba sale abajo de la palabra, y con la
+    -- tarjeta abajo sale arriba. Solo si de ese lado no entra, va del otro. (En horizontal: arriba primero.)
+    local prefer_below = (not self.is_landscape) and self.anchor_top == true
+    local function tryAbove()
+        if top - gap - h >= ry0 + margin and top - gap <= ry1 then
+            return clampx(first.x + first.w / 2), top - gap - h
+        end
+    end
+    local function tryBelow()
+        if bottom + gap + h <= ry1 - margin and bottom + gap >= ry0 then
+            return clampx(last.x + last.w / 2), bottom + gap
+        end
+    end
+    local x, y
+    if prefer_below then
+        x, y = tryBelow()
+        if not x then x, y = tryAbove() end
+    else
+        x, y = tryAbove()
+        if not x then x, y = tryBelow() end
+    end
+    if not x then
+        -- No entra ni arriba ni abajo dentro de la zona libre: se pega al borde libre, lo más cerca posible
+        x = clampx((prefer_below and last or first).x + (prefer_below and last or first).w / 2)
+        y = prefer_below and (bottom + gap) or (top - gap - h)
+    end
+    -- Siempre visible: nunca fuera de la zona libre de la pantalla
+    y = math.max(ry0 + margin, math.min(ry1 - margin - h, y))
+    y = math.max(0, y)
+
+    self.word_card_rect = Geom:new({ x = math.floor(x), y = math.floor(y), w = w, h = h })
+    logger.info(string.format("PageScrubber: píldora junto a la palabra en x=%d y=%d (%dx%d); palabra y=%d..%d; libre y=%d..%d x=%d..%d",
+        x, y, w, h, top, bottom, ry0, ry1, rx0, rx1))
+end
+
+-- ¿El punto cae sobre la tarjeta del diccionario o sobre la píldora de botones junto a la palabra?
+function FloatingDictionaryPopup:isInsideCards(pos)
+    if not pos then return false end
+    if self.popup_rect and pos:intersectWith(self.popup_rect) then return true end
+    if self.word_card_rect and pos:intersectWith(self.word_card_rect) then return true end
+    return false
+end
+
 function FloatingDictionaryPopup:onClose() UIManager:close(self) end
 function FloatingDictionaryPopup:close() UIManager:close(self) end
 function FloatingDictionaryPopup:closeWidget() UIManager:close(self) end
 
 function FloatingDictionaryPopup:onHoldStartText(_arg, ges)
-    -- Si mantienes pulsado fuera de la tarjeta, permite seleccionar la nueva palabra del libro
-    if self.popup_rect and ges and ges.pos and ges.pos:notIntersectWith(self.popup_rect) then
+    -- Si mantienes pulsado fuera de la tarjeta (y de los botones junto a la palabra), permite seleccionar la
+    -- nueva palabra del libro
+    if self.popup_rect and ges and ges.pos and not self:isInsideCards(ges.pos) then
         return false
     end
     return true
 end
 function FloatingDictionaryPopup:onHoldPanText(_arg, ges)
-    if self.popup_rect and ges and ges.pos and ges.pos:notIntersectWith(self.popup_rect) then
+    if self.popup_rect and ges and ges.pos and not self:isInsideCards(ges.pos) then
         return false
     end
     return true
@@ -2310,9 +2800,12 @@ function FloatingActionMenu:init()
         table.insert(icon_widgets, btn)
     end
 
-    local card_pad = math.floor(sscale(2) * font_ratio + 0.5)
-    local card_sep = math.max(1, math.floor(sscale(2) * font_ratio + 0.5))
-    self._card_pad = card_pad
+    -- Igual que el menú de tap on highlight: botones pegados entre sí y al borde de la píldora, sin separadores.
+    -- (_card_pad guarda el aire real entre el borde de la tarjeta y los botones: solo el halo blanco exterior;
+    -- el cálculo de dónde se despliega More lo usa)
+    local card_pad = 0
+    local card_sep = 0
+    self._card_pad = math.max(2, scale(3))
     self._card_sep = card_sep
 
     local popup_content
@@ -2341,6 +2834,11 @@ function FloatingActionMenu:init()
                 if i < #icon_widgets then
                     table.insert(row2_items, HorizontalSpan:new({ width = card_sep }))
                 end
+            end
+            -- La segunda fila puede tener un botón menos: se rellena para que midan lo mismo y queden en columnas
+            local missing_slots = per_row - (#icon_widgets - per_row)
+            if missing_slots > 0 then
+                table.insert(row2_items, HorizontalSpan:new({ width = missing_slots * btn_w }))
             end
             table.insert(row2_items, HorizontalSpan:new({ width = card_pad }))
 
@@ -2390,6 +2888,11 @@ function FloatingActionMenu:init()
                     table.insert(col2_items, VerticalSpan:new({ width = card_sep }))
                 end
             end
+            -- La segunda columna puede tener un botón menos: se rellena para que midan lo mismo
+            local missing_cells = per_col - (#icon_widgets - per_col)
+            if missing_cells > 0 and icon_widgets[1] then
+                table.insert(col2_items, VerticalSpan:new({ width = missing_cells * icon_widgets[1]:getSize().h }))
+            end
             table.insert(col2_items, VerticalSpan:new({ width = card_pad }))
 
             popup_content = HorizontalGroup:new({
@@ -2413,6 +2916,33 @@ function FloatingActionMenu:init()
             table.insert(rows, VerticalSpan:new({ width = card_pad }))
             popup_content = VerticalGroup:new(rows)
         end
+    end
+
+    -- Al tocar un botón se ve apretado (negro con ícono blanco) antes de actuar: el mismo estilo que un botón
+    -- seleccionado en el menú de tap on highlight. Cada botón sabe qué esquinas toca la píldora.
+    do
+        local n = #icon_widgets
+        local sel_radius = math.floor(sscale(10) * font_ratio + 0.5)
+        local press_r = math.max(0, sel_radius - sscale(SEL_BORDER_PX))
+        local grid
+        if is_horizontal then
+            local rows = self._num_rows or 1
+            local per = self._per_row or n
+            grid = function(i)
+                if rows == 1 then return 1, i, 1, n end
+                if i <= per then return 1, i, 2, per end
+                return 2, i - per, 2, per
+            end
+        else
+            local cols = self._num_cols or 1
+            local per = self._per_col or n
+            grid = function(i)
+                if cols == 1 then return i, 1, n, 1 end
+                if i <= per then return i, 1, per, 2 end
+                return i - per, 2, per, 2
+            end
+        end
+        applyPressEffect(icon_widgets, grid, press_r)
     end
 
     self.card = FloatingPillCard:new({
@@ -2982,6 +3512,7 @@ end
 local function pointInsideMenu(menu, pos)
     if not (pos and menu.popup_rect) then return false end
     if pos:intersectWith(menu.popup_rect) then return true end
+    if menu.word_card_rect and pos:intersectWith(menu.word_card_rect) then return true end
     return (menu.show_more and menu.more_popup_rect and pos:intersectWith(menu.more_popup_rect)) and true or false
 end
 
@@ -2990,6 +3521,7 @@ function FloatingActionMenu:_refreshMenuArea()
     local r = self.popup_rect
     if not r then return end
     if self.show_more and self.more_popup_rect then r = r:combine(self.more_popup_rect) end
+    if self.word_card_rect then r = r:combine(self.word_card_rect) end
     local pad = scale(4)
     local region = Geom:new({
         x = math.max(0, r.x - pad), y = math.max(0, r.y - pad), w = r.w + pad * 2, h = r.h + pad * 2,
@@ -3101,6 +3633,17 @@ end
 function FloatingDictionaryPopup:paintTo(bb, x, y)
     if self._hidden then return end
     InputContainer.paintTo(self, bb, x, y)
+    -- Píldora de botones junto a la palabra: va por encima del libro y de la tarjeta, pintada a mano
+    if self.word_card and self.word_card_rect then
+        self.word_card:paintTo(bb, x + self.word_card_rect.x, y + self.word_card_rect.y)
+    end
+end
+
+function FloatingDictionaryPopup:handleEvent(event)
+    if self.word_card and self.word_card_rect and not self._hidden then
+        if self.word_card:handleEvent(event) then return true end
+    end
+    return InputContainer.handleEvent(self, event)
 end
 
 function FloatingActionMenu:paintTo(bb, x, y)
@@ -3248,12 +3791,19 @@ local function invokeAction(self_obj, action_name)
             elseif action_name == "strikethrough" then
                 saveCustomHighlight(self_obj, "strikeout")
             elseif action_name == "note" then
-                if hl and type(hl.addNote) == "function" then
-                    hl:addNote()
-                elseif hl and type(hl.onAddNote) == "function" then
-                    hl:onAddNote()
-                elseif hl and hl.ui and hl.ui.annotation and type(hl.ui.annotation.onAddNote) == "function" then
-                    hl.ui.annotation:onAddNote({ pos0 = pos0, pos1 = pos1, text = text, pboxes = boxes })
+                -- Al cerrarse el menú KOReader borra hl.selected_text; sin la selección addNote()/saveHighlight()
+                -- no guardaba nada y el botón "no hacía nada". Se corre con la selección que guardó el menú.
+                local ok_note, err_note = FloatingDictionaryPopup.withRestoredSelection(self_obj, function()
+                    if hl and type(hl.addNote) == "function" then
+                        hl:addNote()
+                    elseif hl and type(hl.onAddNote) == "function" then
+                        hl:onAddNote()
+                    elseif hl and hl.ui and hl.ui.annotation and type(hl.ui.annotation.onAddNote) == "function" then
+                        hl.ui.annotation:onAddNote({ pos0 = pos0, pos1 = pos1, text = text, pboxes = boxes })
+                    end
+                end)
+                if not ok_note then
+                    logger.warn("PageScrubber: fallo el botón Note del selection menu:", err_note)
                 end
             elseif action_name == "translate" then
                 if hl and hl.translateHighlightedWord then hl:translateHighlightedWord(text) end
@@ -3979,6 +4529,10 @@ function HighlightTapMenu:build()
         }))
     end
 
+    -- Al tocar un botón se ve apretado un instante antes de actuar, como en el resto de las píldoras. Es una sola
+    -- fila: el primer botón sigue la curva de la izquierda de la píldora y el último la de la derecha.
+    applyPressEffect(widgets, function(i) return 1, i, 1, #widgets end, inner_radius)
+
     local row = HorizontalGroup:new(widgets)
 
     self.card = FloatingPillCard:new({
@@ -4310,9 +4864,10 @@ function HighlightNoteMenu:build()
         local w = ScrollHtmlWidget:new({
             html_body = html_body, is_xhtml = true, css = getBaseCss(ui_instance),
             default_font_size = getDictFontSize(ui_instance), width = content_w, height = h,
-            scroll_bar_width = scale(6), dialog = self, highlight_text_selection = true,
+            scroll_bar_width = scale(PageBar.METRICS.bar_w), dialog = self, highlight_text_selection = true,
         })
-        applyRoundedScrollbar(w)
+        PageBar.attach(w, self, scale)
+        applyEinkSafeRefresh(w)
         return w
     end
     self.htmlwidget = makeHtml(max_h)
@@ -4558,6 +5113,9 @@ function FloatingActionMenu:invokeNativeHold(a, anchor_pos) invokeHoldAction(sel
 local function checkClose(self_obj, ges)
     if ges and ges.pos then
         local in_main = self_obj.popup_rect and ges.pos:intersectWith(self_obj.popup_rect)
+        if not in_main and self_obj.word_card_rect and ges.pos:intersectWith(self_obj.word_card_rect) then
+            in_main = true
+        end
         local in_more = self_obj.show_more and self_obj.more_popup_rect and ges.pos:intersectWith(self_obj.more_popup_rect)
         if not in_main and not in_more then
             -- Un toque justo sobre un cursor de selección no cierra el menú (se ajusta arrastrando)
@@ -4572,36 +5130,143 @@ local function checkClose(self_obj, ges)
     return false
 end
 
+function FloatingDictionaryPopup:getSelectionDirtyRect()
+    local hl = self.highlight_obj
+    local temp = hl and hl.view and hl.view.highlight and hl.view.highlight.temp
+    local region
+    local function addBox(b)
+        if type(b) == "table" and type(b.x) == "number" and type(b.y) == "number"
+                and type(b.w) == "number" and type(b.h) == "number" and b.w > 0 and b.h > 0 then
+            local g = Geom:new({ x = b.x, y = b.y, w = b.w, h = b.h })
+            region = region and region:combine(g) or g
+        end
+    end
+    if type(temp) == "table" then
+        for _, v in pairs(temp) do
+            if type(v) == "table" then
+                if v.x then
+                    addBox(v)
+                else
+                    for _, b in ipairs(v) do addBox(b) end
+                end
+            end
+        end
+    end
+    if type(self.boxes) == "table" then
+        for _, b in ipairs(self.boxes) do addBox(b) end
+    end
+    if not region then return nil end
+    local pad = scale(6)
+    return Geom:new({
+        x = math.max(0, region.x - pad),
+        y = math.max(0, region.y - pad),
+        w = region.w + pad * 2,
+        h = region.h + pad * 2,
+    })
+end
+
+function FloatingDictionaryPopup:ensureSelectionHighlighted()
+    local hl = self.highlight_obj
+    if not (hl and hl.view and hl.view.highlight) then return end
+    local temp = hl.view.highlight.temp
+    if type(temp) ~= "table" then
+        temp = {}
+        hl.view.highlight.temp = temp
+    end
+    local sel = hl.selected_text or self.selected_text
+    if next(temp) == nil then
+        local boxes = self.boxes
+        if (type(boxes) ~= "table" or #boxes == 0) and sel and sel.pos0 and sel.pos1
+                and type(hl.getHighlightedBoxes) == "function" then
+            local ok_b, res_b = pcall(hl.getHighlightedBoxes, hl, sel.pos0, sel.pos1)
+            if ok_b and type(res_b) == "table" and #res_b > 0 then
+                boxes = res_b
+            end
+        end
+        if type(boxes) == "table" and #boxes > 0 then
+            if hl.ui and hl.ui.paging then
+                local page = (sel and type(sel.pos0) == "table" and sel.pos0.page)
+                    or (hl.hold_pos and hl.hold_pos.page)
+                    or (hl.ui.getCurrentPage and hl.ui:getCurrentPage())
+                if page ~= nil then
+                    temp[page] = boxes
+                end
+            else
+                for i, b in ipairs(boxes) do
+                    temp[i] = b
+                end
+            end
+        end
+    end
+    local dirty = self:getSelectionDirtyRect()
+    self._selection_dirty_rect = dirty
+    local ui = self.plugin and self.plugin.ui
+    if ui and dirty then
+        UIManager:setDirty(ui, function() return "ui", dirty end)
+    end
+end
+
+function FloatingDictionaryPopup:clearSelectionAndRefresh()
+    local sel_dirty = self:getSelectionDirtyRect() or self._selection_dirty_rect
+    local hl = self.highlight_obj
+    if hl then
+        if hl.view and hl.view.highlight then
+            hl.view.highlight.temp = {}
+        end
+        if hl.clear then
+            pcall(function() hl:clear() end)
+        end
+    end
+    local ui = self.plugin and self.plugin.ui
+    if ui then
+        if ui.highlight then
+            if ui.highlight.view and ui.highlight.view.highlight then
+                ui.highlight.view.highlight.temp = {}
+            end
+            if ui.highlight.clear then
+                pcall(function() ui.highlight:clear() end)
+            end
+        end
+        if ui.view and ui.view.clearSelection then
+            pcall(function() ui.view:clearSelection() end)
+        end
+        if ui.handleEvent then
+            pcall(function() ui:handleEvent(Event:new("ClearSelection")) end)
+        end
+        if sel_dirty then
+            UIManager:setDirty(ui, function() return "ui", sel_dirty end)
+        end
+    end
+end
+
+FloatingActionMenu.getSelectionDirtyRect = FloatingDictionaryPopup.getSelectionDirtyRect
+FloatingActionMenu.ensureSelectionHighlighted = FloatingDictionaryPopup.ensureSelectionHighlighted
+FloatingActionMenu.clearSelectionAndRefresh = FloatingDictionaryPopup.clearSelectionAndRefresh
+
 function FloatingDictionaryPopup:onTapClose(_arg, ges) return checkClose(self, ges) end
 function FloatingActionMenu:onTapClose(_arg, ges) return checkClose(self, ges) end
+function FloatingActionMenu:onClose() UIManager:close(self) end
+function FloatingActionMenu:close() UIManager:close(self) end
+function FloatingActionMenu:closeWidget() UIManager:close(self) end
+
 function FloatingDictionaryPopup:onShow()
     UIManager:setDirty(self.dialog, function() return "ui", self.dimen end)
     if self.plugin then self.plugin.active_dict_popup = self end
-    if self._cursor then self._cursor:setPhase("menu") end
+    if self._cursor then
+        self._cursor:setPhase("menu")
+    end
+    self:ensureSelectionHighlighted()
 end
 function FloatingDictionaryPopup:onCloseWidget()
     local plugin = self.plugin
-    -- ¿Ya hay otra tarjeta del diccionario encima de esta? Entonces los cursores son de ella
-    local newer = plugin and plugin.active_dict_popup and plugin.active_dict_popup ~= self
+    -- ¿Ya hay otra tarjeta o menú de selección encima de esta? Entonces la selección y los cursores son suyos
+    local newer = plugin and ((plugin.active_dict_popup and plugin.active_dict_popup ~= self)
+        or plugin.active_selection_menu ~= nil)
     if plugin and plugin.active_dict_popup == self then plugin.active_dict_popup = nil end
     -- Deseleccionar y limpiar el resaltado temporal para evitar que el siguiente toque reabra el diccionario
-    -- (salvo que se esté ajustando la selección con un cursor o cambiando de diccionario: sigue viva)
-    if not self._keep_selection then
-        if self.highlight_obj and self.highlight_obj.clear then
-            pcall(function() self.highlight_obj:clear() end)
-        end
-        if self.plugin and self.plugin.ui then
-            local ui = self.plugin.ui
-            if ui.highlight and ui.highlight.clear then
-                pcall(function() ui.highlight:clear() end)
-            end
-            if ui.view and ui.view.clearSelection then
-                pcall(function() ui.view:clearSelection() end)
-            end
-            if ui.handleEvent then
-                pcall(function() ui:handleEvent(Event:new("ClearSelection")) end)
-            end
-        end
+    -- (salvo que se esté ajustando la selección con un cursor, cambiando de diccionario o ya haya otra selección)
+    if not self._keep_selection and not newer then
+        self:clearSelectionAndRefresh()
     end
     -- Los cursores se van con la tarjeta (salvo que se esté rearmando tras ajustar la selección)
     if self._cursor and self._cursor.phase and not self._keep_cursor and not newer then
@@ -4609,21 +5274,39 @@ function FloatingDictionaryPopup:onCloseWidget()
     end
 
     local dirty_rect = self.popup_rect or self.dimen
-    if self.plugin and self.plugin.ui then
-        UIManager:setDirty(self.plugin.ui, function() return "ui", dirty_rect end)
-    else
-        UIManager:setDirty(nil, function() return "ui", dirty_rect end)
+    local card_rect = self.word_card_rect
+    local ui_for_dirty = self.plugin and self.plugin.ui
+    UIManager:setDirty(ui_for_dirty, function() return "ui", dirty_rect end)
+    -- Que no quede la píldora de botones dibujada sobre la página
+    if card_rect then
+        UIManager:setDirty(ui_for_dirty, function() return "ui", card_rect end)
     end
 end
 function FloatingActionMenu:onShow()
     UIManager:setDirty(self, function() return "ui", self.dimen end)
-    if self._cursor then self._cursor:setPhase("menu") end
+    if self._cursor then
+        self._cursor:setPhase("menu")
+    end
+    self:ensureSelectionHighlighted()
 end
 function FloatingActionMenu:onCloseWidget()
-    UIManager:setDirty(self, function() return "ui", self.dimen end)
-    if self.plugin and self.plugin.active_selection_menu == self then self.plugin.active_selection_menu = nil end
+    local plugin = self.plugin
+    local newer = plugin and ((plugin.active_selection_menu and plugin.active_selection_menu ~= self)
+        or plugin.active_dict_popup ~= nil)
+    if plugin and plugin.active_selection_menu == self then plugin.active_selection_menu = nil end
+    if not self._keep_selection and not newer then
+        self:clearSelectionAndRefresh()
+    end
     -- Los cursores se van con el menú (salvo que se esté rearmando el menú tras ajustar la selección)
-    if self._cursor and self._cursor.phase and not self._keep_cursor then self._cursor:setPhase(nil) end
+    if self._cursor and self._cursor.phase and not self._keep_cursor and not newer then
+        self._cursor:setPhase(nil)
+    end
+    local ui_for_dirty = plugin and plugin.ui
+    local dirty_rect = self.popup_rect or self.dimen
+    if self.show_more and self.more_popup_rect and self.popup_rect then
+        dirty_rect = self.popup_rect:combine(self.more_popup_rect)
+    end
+    UIManager:setDirty(ui_for_dirty or self, function() return "ui", dirty_rect end)
 end
 
 -- ==========================================
@@ -4888,6 +5571,31 @@ function FloatingDict:patchSystem()
             end
         end
 
+        -- Cuadro "Enter a word or phrase to look up": en vez del de KOReader, el panel propio con el teclado del plugin
+        if type(dictionary.onShowDictionaryLookup) == "function" then
+            local orig_show_lookup = dictionary.onShowDictionaryLookup
+            dictionary.onShowDictionaryLookup = function(dict_self, text, ...)
+                if plugin:isEnabled() then
+                    local ok = pcall(function()
+                        local Prompt = require("ps_search_prompt")
+                        local gt = require("ps_i18n").gettext
+                        Prompt.show{
+                            title = gt("Dictionary lookup"),
+                            text = type(text) == "string" and text or "",
+                            placeholder = gt("Enter a word or phrase to look up"),
+                            all_text = gt("Look up"),
+                            arrows = false,
+                            on_search = function(word)
+                                UIManager:nextTick(function() dict_self:onLookupWord(word) end)
+                            end,
+                        }
+                    end)
+                    if ok then return true end
+                end
+                return orig_show_lookup(dict_self, text, ...)
+            end
+        end
+
         if not UIManager._ps_fdict_show_patched then
             local orig_uim_show = UIManager.show
             UIManager.show = function(uim_self, widget, ...)
@@ -5045,9 +5753,14 @@ function FloatingDict:patchSystem()
             plugin.cursor = SelectionCursor.new(self.ui, function() return plugin:isCursorEnabled() end)
             -- Una selección nueva cierra el menú de la anterior si quedó abierto
             plugin.cursor.on_new_selection = function()
-                for _, menu in ipairs({ plugin.active_selection_menu or false, plugin.active_hl_menu or false }) do
+                for _, menu in ipairs({
+                    plugin.active_dict_popup or false,
+                    plugin.active_selection_menu or false,
+                    plugin.active_hl_menu or false,
+                }) do
                     if menu then
                         menu._keep_cursor = true
+                        menu._keep_selection = true
                         pcall(function() UIManager:close(menu) end)
                     end
                 end

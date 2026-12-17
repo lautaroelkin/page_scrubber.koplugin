@@ -634,7 +634,10 @@ function TocLandscapeView.paint(toc, bb)
         local xy = cd.y + math.floor((cd.h - xsz.h)/2)
         if is_p then
             paintRoundRect(bb, cd.x, cd.y, cd.w, cd.h, S(8), Blitbuffer.COLOR_BLACK)
-            toc.tw_x_inv:paintTo(bb, xx, xy)
+            -- Trazo del SVG fijo en negro: recuadro blanco + X negra + invertir => fondo negro con X blanca
+            bb:paintRect(xx, xy, xsz.w, xsz.h, Blitbuffer.COLOR_WHITE)
+            toc.tw_x:paintTo(bb, xx, xy)
+            bb:invertRect(xx, xy, xsz.w, xsz.h)
         else
             toc.tw_x:paintTo(bb, xx, xy)
         end

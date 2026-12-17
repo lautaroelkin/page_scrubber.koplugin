@@ -272,6 +272,13 @@ function ScrubberToc:init()
             end)
             if ok_inst and inst then
                 self._scrubber_helper = inst
+                -- El helper nunca se muestra, así que nadie llama a su onCloseWidget y su cuenta de "sin animaciones
+                -- de swipe" no se devolvería nunca (las animaciones de página del Kindle quedaban apagadas hasta
+                -- reiniciar). Se suelta acá; el índice mantiene la suya y la devuelve al cerrarse.
+                if inst._swipe_pushed then
+                    inst._swipe_pushed = false
+                    require("scrubber_state").popNoSwipe(Device, Screen)
+                end
             end
         end
     end
@@ -1677,7 +1684,11 @@ function ScrubberToc:_paintToImpl(bb, x, y)
     
     if self._pressed_btn == "x" then
         paintRoundRect(bb, self._close_dimen.x, self._close_dimen.y, self._close_dimen.w, self._close_dimen.h, S(12), Blitbuffer.COLOR_BLACK)
-        self.tw_x_inv:paintTo(bb, cx, cy)
+        -- El SVG tiene el trazo en negro fijo (la version "_inv" tambien salia negra y desaparecia sobre el fondo negro):
+        -- se pinta blanco el recuadro del icono, se dibuja la X negra y se invierte => fondo negro + X blanca
+        bb:paintRect(cx, cy, x_sz.w, x_sz.h, Blitbuffer.COLOR_WHITE)
+        self.tw_x:paintTo(bb, cx, cy)
+        bb:invertRect(cx, cy, x_sz.w, x_sz.h)
     else
         self.tw_x:paintTo(bb, cx, cy)
     end

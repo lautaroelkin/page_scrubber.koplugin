@@ -1104,15 +1104,20 @@ function ScrubberMenu:updateLayout()
     local sw = Screen:getWidth()
     self.tab_h = scale(42)
 
-    -- Tamaño unificado y fijo: la ventana NUNCA cambia de tamaño
-    self.card_w = scale(266)
-    self.card_h = self.tab_h + scale(QUICK_CONTENT_H) + scale(4) -- el contenido entra 5 filas de lista + el pie de paginación
-
     -- Subvistas paginadas (fuentes y acciones)
-    self.fonts_per_page = 5
-    self.actions_per_page = 5
     self.font_row_h = scale(36)
     self.font_footer_h = scale(32)
+
+    -- Tamaño unificado: la ventana NUNCA cambia de tamaño mientras está abierta. Medium (el de siempre) entra
+    -- 5 filas de lista + el pie de paginación; Large (ajuste Quick Menu > Size) suma dos filas más.
+    local large = G_reader_settings and G_reader_settings:readSetting("page_scrubber_quick_menu_size") == "large"
+    local list_rows = large and 7 or 5
+    self.fonts_per_page = list_rows
+    self.actions_per_page = list_rows
+    self.content_h = large and (list_rows * self.font_row_h + self.font_footer_h) or scale(QUICK_CONTENT_H)
+    -- Large también es más ancho (en proporción al alto extra); con una pantalla angosta se limita al ancho disponible
+    self.card_w = large and math.min(scale(320), sw - scale(16)) or scale(266)
+    self.card_h = self.tab_h + self.content_h + scale(4)
 
     local top_bar = self.scrubber_ui and self.scrubber_ui._top_bar_dimen
     local top_bar_bottom = top_bar and (top_bar.y + top_bar.h) or scale(58)
@@ -1124,6 +1129,22 @@ function ScrubberMenu:updateLayout()
         target_x = (fn.x + fn.w) - self.card_w + scale(6)
     else
         target_x = sw - self.card_w - scale(14)
+    end
+
+    -- Abierto por gesto sobre el libro (sin scrubber que lo ancle): la esquina la elige el ajuste
+    -- Quick Menu > Position. Desde el botón del Page Scrubber sigue pegado a ese botón.
+    if not self.scrubber_ui then
+        local sh = Screen:getHeight()
+        local pos = G_reader_settings and G_reader_settings:readSetting("page_scrubber_quick_menu_position")
+        if pos == "top_left" or pos == "bottom_left" then
+            target_x = scale(14)
+        else
+            target_x = sw - self.card_w - scale(14)
+        end
+        if pos == "bottom_right" or pos == "bottom_left" then
+            target_y = sh - self.card_h - scale(14)
+            if target_y < scale(8) then target_y = scale(8) end
+        end
     end
 
     if target_x + self.card_w > sw - scale(8) then
@@ -1537,17 +1558,26 @@ function ScrubberMenu:_applyConfigOption(name, value)
 end
 
 -- Un paso de una opción numérica (dir = +1 sube el valor mostrado, -1 lo baja)
-function ScrubberMenu:_stepOption(name, dir)
+function ScrubberMenu:_stepOption(name, dir, discrete)
     local opt = self:_cfgOptions()[name]
     local conf = self:_conf()
     if not (opt and conf and conf[name] ~= nil) then return end
     local value = conf[name]
     local params = opt.more_options_param or {}
     local values = opt.values or {}
+    -- "discrete": cada toque salta al siguiente valor predefinido (zoom dpi, espacio / expansión de palabras), no de a 1:
+    -- cambiar un valor así re-renderiza todo el libro, y avanzar de a 1 dpi no tiene sentido
+    if discrete and #values < 2 then
+        if name == "word_spacing" then
+            values = { { 75, 50 }, { 100, 90 }, { 125, 115 } }
+        elseif name == "word_expansion" then
+            values = { 0, 15, 30 }
+        end
+    end
     local new
     -- En PDF / CBZ se avanza por los valores predefinidos de KOReader (el valor exacto se pone con el menú nativo al mantener apretado)
     local paging = self:getDocKind() == "paging"
-    local continuous = (#values < 2) or (not paging and opt.more_options and (type(value) ~= "table" or name == "h_page_margins"))
+    local continuous = (not discrete) and ((#values < 2) or (not paging and opt.more_options and (type(value) ~= "table" or name == "h_page_margins")))
     if continuous then
         local lo = params.value_min or params.left_min or scalarOf(values[1])
         local hi = params.value_max or params.left_max or scalarOf(values[#values])
@@ -1966,11 +1996,11 @@ end
 function ScrubberMenu:_morePages()
     local pages = {}
     local all = self:_moreRows()
-    if #all <= 6 then
+    local per = self.fonts_per_page or 5
+    if #all <= math.max(6, per) then
         pages[1] = { entries = all, plain = true }
         return pages, false
     end
-    local per = self.fonts_per_page or 5
     for i = 1, #all, per do
         local ents = {}
         for j = i, math.min(#all, i + per - 1) do ents[#ents + 1] = all[j] end
@@ -1982,19 +2012,21 @@ end
 -- Submenús de un EPUB: "View options" y "Style options"
 function ScrubberMenu:_rollingGroupRows(group)
     local rows = {}
-    local function add(id, label, kind, name)
+    -- Las opciones numéricas llevan − / + para cambiarlas sin entrar a su selector (tocar el nombre o el valor lo
+    -- sigue abriendo). "discrete": cada toque salta al siguiente valor predefinido
+    local function add(id, label, kind, name, discrete)
         if self:_optAvailable(name) and self:_optEnabled(name) then
-            rows[#rows + 1] = { id = id, label = label, kind = kind, name = name, names = { name } }
+            rows[#rows + 1] = { id = id, label = label, kind = kind, name = name, names = { name }, discrete = discrete }
         end
     end
     if group == "view" then
         add("render_mode", _("Render mode"), "pick", "block_rendering_mode")
-        add("render_dpi", _("Zoom (dpi)"), "pick", "render_dpi")
-        add("word_spacing", _("Word spacing"), "pick", "word_spacing")
-        add("word_expansion", _("Word expansion"), "pick", "word_expansion")
+        add("render_dpi", _("Zoom (dpi)"), "step", "render_dpi", true)
+        add("word_spacing", _("Word spacing"), "step", "word_spacing", true)
+        add("word_expansion", _("Word expansion"), "step", "word_expansion", true)
     elseif group == "style" then
-        add("contrast", _("Contrast"), "pick", "font_gamma")
-        add("font_weight", _("Font weight"), "pick", "font_base_weight")
+        add("contrast", _("Contrast"), "step", "font_gamma")
+        add("font_weight", _("Font weight"), "step", "font_base_weight")
         add("font_hinting", _("Font hinting"), "pick", "font_hinting")
         add("font_kerning", _("Font kerning"), "pick", "font_kerning")
         add("embedded_css", _("Embedded style"), "switch", "embedded_css")
@@ -2010,7 +2042,7 @@ function ScrubberMenu:_moreStep(row, dir)
     elseif row.id == "margin_tb" then
         self:_stepMarginTB(dir)
     else
-        self:_stepOption(row.name, dir)
+        self:_stepOption(row.name, dir, row.discrete)
     end
     self:refreshMenu()
 end
@@ -2774,7 +2806,8 @@ function ScrubberMenu:_paintLightBlock(bb, x, w, y, head_h, head_gap, slider_h, 
     end
 
     -- Cabecera
-    local face = Font:getFace("cfont", scaleText(11))
+    local roomy = (self.content_h or 0) > scale(QUICK_CONTENT_H)
+    local face = Font:getFace("cfont", scaleText(roomy and 13 or 11))
     local tw_title = TextWidget:new{ text = _("Brightness"), face = face, bold = false, fgcolor = BLACK }
     local tsz = tw_title:getSize()
     tw_title:paintTo(bb, x, y + math.floor((head_h - tsz.h) / 2))
@@ -2789,7 +2822,9 @@ function ScrubberMenu:_paintLightBlock(bb, x, w, y, head_h, head_gap, slider_h, 
         tw_pct:free()
     end
 
-    local sw_w, sw_h = scale(SWITCH_W), scale(SWITCH_H)
+    -- Con el tamaño Large el toggle del brillo es un poco más grande
+    local sw_w = roomy and scale(52) or scale(SWITCH_W)
+    local sw_h = roomy and scale(28) or scale(SWITCH_H)
     local sw_x = x + w - sw_w
     paintSwitch(bb, sw_x, y + math.floor((head_h - sw_h) / 2), sw_w, sw_h, is_fl)
 
@@ -2808,8 +2843,8 @@ function ScrubberMenu:_paintLightBlock(bb, x, w, y, head_h, head_gap, slider_h, 
     local ty0 = cy - math.floor(touch_h / 2)
     local label_w = scale(22)
     local gap = scale(6)
-    local knob = scale(18)
-    local track_h = scale(3)
+    local knob = roomy and scale(22) or scale(18)
+    local track_h = roomy and scale(4) or scale(3)
     local track_x = x + label_w + gap
     local track_w = w - 2 * (label_w + gap)
 
@@ -3830,6 +3865,8 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
     local spec = self.picker
     self._pick = nil
     if not spec then return end
+    -- Con el tamaño Large los textos y botones de los selectores crecen un poco (sin cambiar cuántas cosas entran)
+    local roomy = (self.content_h or 0) > scale(QUICK_CONTENT_H)
     local BLACK, GRAY, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_DARK_GRAY, Blitbuffer.COLOR_WHITE
     local pad = scale(12)
     local x0 = r.x + border + pad
@@ -3853,11 +3890,15 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
     end
     local has_changes = not valuesEqual(spec.pending, spec.original)
 
-    -- Íconos a la derecha del encabezado del contenido: ⋮ (modo) y estrella (predeterminado)
+    -- Estrella (predeterminado) fija al inicio, justo antes del nombre; el ⋮ (modo), que solo aparece en
+    -- algunas opciones, va a la derecha del encabezado. En total reservan el mismo ancho que siempre.
     local help_top = content_top + scale(6)
     local star_icon = (not spec.no_star) and (self:_pickerDefaultIsSet(spec) and self.icon_star_on or self.icon_star) or nil
     local mode_icon = spec.presets and self.icon_more_sm or nil
-    local right_x = x0 + w
+    -- Un poco más pegados a los bordes que el resto del contenido (el efecto de apretar el ⋮ no toca el borde)
+    local edge = scale(4)
+    local right_x = x0 + w + edge
+    local left_icons_w = 0
     local right_icons_w = 0
     local min_icon_h = 0
 
@@ -3878,28 +3919,27 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
             w = misz.w + scale(16),
             h = misz.h + scale(8),
         }
-        right_x = mx - scale(6)
-        right_icons_w = right_icons_w + misz.w + scale(6)
+        right_icons_w = misz.w + scale(6) - edge
     end
 
     if star_icon then
         local ssz = star_icon:getSize()
         min_icon_h = math.max(min_icon_h, ssz.h)
-        local sx = right_x - ssz.w
+        local sx = x0 - edge
         local sy = help_top + (mode_icon and math.floor((mode_icon:getSize().h - ssz.h) / 2) or 0)
         star_icon:paintTo(bb, sx, sy)
         hit.star = Geom:new{
-            x = sx - scale(8),
+            x = sx - scale(4),
             y = help_top - scale(2),
-            w = ssz.w + scale(14),
+            w = ssz.w + scale(10),
             h = ssz.h + scale(8),
         }
-        right_icons_w = right_icons_w + ssz.w + scale(6)
+        left_icons_w = ssz.w + scale(6) - edge
     end
 
     -- Título del submenú en línea antes de la explicación ("Título: explicación")
-    local help_w = math.max(scale(60), w - right_icons_w)
-    local help_pt = 9
+    local help_w = math.max(scale(60), w - left_icons_w - right_icons_w)
+    local help_pt = roomy and 10 or 9
     local prefix_str = (help ~= "") and (spec.label .. ": ") or spec.label
     local tw_pref = fitTextWidget(prefix_str, help_pt, 7, help_w, true, BLACK)
     local pref_sz = tw_pref:getSize()
@@ -3958,20 +3998,20 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
     local help_lines = wrapPrefixedHelp(help, line_widths, help_pt)
     local help_rows = math.max(1, #help_lines)
     local help_h = math.max(min_icon_h, (help_rows - 1) * help_step + help_lh) + scale(4)
-    local footer_h = scale(30)
+    local footer_h = roomy and scale(34) or scale(30)
     local footer_y = content_top + content_h - footer_h
     local body_y = help_top + help_h
     local body_bottom = footer_y - scale(4)
     local body_h = body_bottom - body_y
 
-    tw_pref:paintTo(bb, x0, help_top + math.floor((help_lh - pref_sz.h) / 2))
+    tw_pref:paintTo(bb, x0 + left_icons_w, help_top + math.floor((help_lh - pref_sz.h) / 2))
     tw_pref:free()
 
     for i, line in ipairs(help_lines) do
         if line ~= "" then
             local tw = TextWidget:new{ text = line, face = Font:getFace("cfont", scaleText(help_pt)), fgcolor = GRAY }
             local lsz = tw:getSize()
-            local lx = (i == 1) and (x0 + pref_sz.w) or x0
+            local lx = (i == 1) and (x0 + left_icons_w + pref_sz.w) or x0
             local ly = help_top + (i - 1) * help_step + math.floor((help_lh - lsz.h) / 2)
             tw:paintTo(bb, lx, ly)
             tw:free()
@@ -3990,7 +4030,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
 
     -- Riel + perilla (mismo estilo que el slider de brillo)
     local function paintTrack(tx, tw_, cy, frac, dragging)
-        local knob, track_h = scale(18), scale(3)
+        local knob, track_h = roomy and scale(22) or scale(18), roomy and scale(4) or scale(3)
         local track_x = tx + math.floor(knob / 2)
         local track_w = tw_ - knob
         local kx = math.floor(frac * track_w)
@@ -4015,7 +4055,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
         local n = #spec.presets
         local pgap = scale(6)
         local pw = math.floor((w - (n - 1) * pgap) / n)
-        local ph = math.min(scale(44), math.max(scale(28), body_h - scale(8)))
+        local ph = math.min(roomy and scale(52) or scale(44), math.max(roomy and scale(34) or scale(28), body_h - scale(8)))
         local matched = false
         for _i, p in ipairs(spec.presets) do
             if valuesEqual(p.value, spec.pending) then matched = true; break end
@@ -4026,8 +4066,8 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
         local py = body_y + math.floor((body_h - group_h) / 2)
         -- Un solo tamaño de letra para todos los botones (el más grande en que entra el más largo, en negrita,
         -- que es como se ve el elegido): así ninguno se corta y se ven parejos
-        local label_pt = 12
-        for pt = 12, 6, -1 do
+        local label_pt = roomy and 14 or 12
+        for pt = (roomy and 14 or 12), 6, -1 do
             local fits = true
             for _i, p in ipairs(spec.presets) do
                 if pickTextWidth(p.label, pt, true) > pw - scale(10) then fits = false; break end
@@ -4056,20 +4096,6 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
         end
 
     elseif spec.kind == "numeric" then
-        local vy = body_y
-        local arrow_w, arrow_h = scale(44), scale(28)
-        local row1_h = scale(30)
-        local ay = vy + math.floor((row1_h - arrow_h) / 2)
-        paintArrow(x0, ay, arrow_w, arrow_h, self.icon_chev_left, "pick_minus")
-        paintArrow(x0 + w - arrow_w, ay, arrow_w, arrow_h, self.icon_chevron_right, "pick_plus")
-        hit.minus = Geom:new{ x = x0 - scale(6), y = vy, w = arrow_w + scale(12), h = row1_h }
-        hit.plus = Geom:new{ x = x0 + w - arrow_w - scale(6), y = vy, w = arrow_w + scale(12), h = row1_h }
-
-        local tw_v = fitTextWidget(self:_pickerText(spec, spec.pending), 18, 10, w - arrow_w * 2 - scale(8), true, BLACK)
-        local vsz = tw_v:getSize()
-        tw_v:paintTo(bb, x0 + math.floor((w - vsz.w) / 2), vy + math.floor((row1_h - vsz.h) / 2))
-        tw_v:free()
-
         -- ¿Entran los valores típicos sin cortarse? Si no (son muchos), se saca la fila y queda solo el slider
         local chips = spec.chips or {}
         local chip_fmt = spec.chip_fmt or fmtCleanNum
@@ -4079,7 +4105,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
             if spec._chip_pt == nil then
                 local cw = math.floor((w - (#chips - 1) * chip_gap) / #chips)
                 spec._chip_pt = false
-                for pt = 9, 6, -1 do
+                for pt = (roomy and 10 or 9), 6, -1 do
                     local all_fit = true
                     for _i, v in ipairs(chips) do
                         if pickTextWidth(chip_fmt(v), pt, false) > cw - scale(5) then all_fit = false; break end
@@ -4090,9 +4116,41 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
             chip_pt = spec._chip_pt
         end
 
-        local slider_h = scale(34)
+        local vy = body_y
+        local arrow_w, arrow_h = roomy and scale(54) or scale(44), roomy and scale(34) or scale(28)
+        local row1_h = roomy and scale(36) or scale(30)
+        local slider_h = roomy and scale(38) or scale(34)
+
+        -- Si sobra alto (siempre en Large; en Medium cuando la ayuda ocupa poco), se reparte parejo (arriba, entre
+        -- filas y abajo) en vez de dejar todo pegado arriba con un hueco abajo. Si no sobra nada, queda como siempre.
+        local sy_override, chip_y_override
+        do
+            local nat = row1_h + slider_h + (chip_pt and ((roomy and scale(30) or scale(26)) + scale(8)) or 0)
+            local ngaps = chip_pt and 4 or 3
+            local extra = body_h - nat
+            if extra > 0 then
+                local unit = math.min(scale(18), math.floor(extra / ngaps))
+                local lead = math.floor((extra - unit * ngaps) / 2)
+                vy = body_y + lead + unit
+                sy_override = vy + row1_h + (chip_pt and scale(4) or 0) + unit
+                chip_y_override = sy_override + slider_h + scale(4) + unit
+            end
+        end
+        local ay = vy + math.floor((row1_h - arrow_h) / 2)
+        paintArrow(x0, ay, arrow_w, arrow_h, self.icon_chev_left, "pick_minus")
+        paintArrow(x0 + w - arrow_w, ay, arrow_w, arrow_h, self.icon_chevron_right, "pick_plus")
+        hit.minus = Geom:new{ x = x0 - scale(6), y = vy, w = arrow_w + scale(12), h = row1_h }
+        hit.plus = Geom:new{ x = x0 + w - arrow_w - scale(6), y = vy, w = arrow_w + scale(12), h = row1_h }
+
+        local tw_v = fitTextWidget(self:_pickerText(spec, spec.pending), roomy and 21 or 18, 10, w - arrow_w * 2 - scale(8), true, BLACK)
+        local vsz = tw_v:getSize()
+        tw_v:paintTo(bb, x0 + math.floor((w - vsz.w) / 2), vy + math.floor((row1_h - vsz.h) / 2))
+        tw_v:free()
+
         local sy
-        if chip_pt then
+        if sy_override then
+            sy = sy_override
+        elseif chip_pt then
             sy = vy + row1_h + scale(4)
         else
             sy = vy + row1_h + math.floor((body_h - row1_h - slider_h) / 2)
@@ -4105,8 +4163,8 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
 
         if chip_pt then
             local n = #chips
-            local chip_y = sy + slider_h + scale(4)
-            local chip_h = math.min(scale(26), math.max(scale(18), body_bottom - chip_y - scale(2)))
+            local chip_y = chip_y_override or (sy + slider_h + scale(4))
+            local chip_h = math.min(roomy and scale(30) or scale(26), math.max(scale(18), body_bottom - chip_y - scale(2)))
             local cw = math.floor((w - (n - 1) * chip_gap) / n)
             local face = Font:getFace("cfont", scaleText(chip_pt))
             for i, v in ipairs(chips) do
@@ -4127,7 +4185,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
     elseif spec.kind == "dual" then
         -- Dos valores: cada uno con sus flechas y su riel
         local rh = math.floor(body_h / 2)
-        local arrow_w, arrow_h = scale(34), scale(22)
+        local arrow_w, arrow_h = roomy and scale(42) or scale(34), roomy and scale(28) or scale(22)
         for k = 1, 2 do
             local f = spec.fields[k]
             local ry = body_y + (k - 1) * rh
@@ -4139,8 +4197,8 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
 
             -- "Etiqueta  valor" centrado entre las flechas
             local avail = w - arrow_w * 2 - scale(8)
-            local tw_name = fitTextWidget(f.label, 10, 8, math.floor(avail * 0.5), false, GRAY)
-            local tw_val = fitTextWidget(spec.fmt(spec.pending[k]) .. (spec.unit or ""), 15, 9,
+            local tw_name = fitTextWidget(f.label, roomy and 12 or 10, 8, math.floor(avail * 0.5), false, GRAY)
+            local tw_val = fitTextWidget(spec.fmt(spec.pending[k]) .. (spec.unit or ""), roomy and 17 or 15, 9,
                 avail - tw_name:getSize().w - scale(6), true, BLACK)
             local nsz, vsz = tw_name:getSize(), tw_val:getSize()
             local total = nsz.w + scale(6) + vsz.w
@@ -4192,7 +4250,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
                 check_space = csz.w + scale(8)
             end
 
-            local tw = fitTextWidget(it.label, 12, 8, w - check_space, sel, BLACK)
+            local tw = fitTextWidget(it.label, roomy and 14 or 12, 8, w - check_space, sel, BLACK)
             local sz = tw:getSize()
             tw:paintTo(bb, x0, ry + math.floor((rh - sz.h) / 2))
             tw:free()
@@ -4300,7 +4358,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
     -- ---------- Pie inferior: Cancel (izq.) · Default (centro) · Apply (der.) ----------
     local cancel_pressed = (self._pressed_btn == "pick_cancel")
     local cancel_col = cancel_pressed and BLACK or GRAY
-    local tw_cancel = fitTextWidget(_("Cancel"), 11, 8, math.floor(w * 0.3), false, cancel_col)
+    local tw_cancel = fitTextWidget(_("Cancel"), roomy and 13 or 11, 8, math.floor(w * 0.3), false, cancel_col)
     local csz = tw_cancel:getSize()
     if cancel_pressed then
         paintRoundRect(bb, x0 - scale(6), footer_y + scale(3), csz.w + scale(12), footer_h - scale(6), scale(6), PRESSED_TAB_BG)
@@ -4317,13 +4375,13 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
     local def_val = self:_pickerDefaultValue(spec)
     local can_def = (def_val ~= nil) and not valuesEqual(spec.pending, def_val)
     local def_pressed = (self._pressed_btn == "pick_def")
-    local def_h = scale(22)
+    local def_h = roomy and scale(26) or scale(22)
     local def_y = footer_y + math.floor((footer_h - def_h) / 2)
     local def_fg = paintPill(bb, 0, -100, 10, def_h, def_pressed)
     if not def_pressed and not can_def then
         def_fg = GRAY
     end
-    local tw_def = fitTextWidget(_("Default"), 10, 7, math.floor(w * 0.34), false, def_fg)
+    local tw_def = fitTextWidget(_("Default"), roomy and 12 or 10, 7, math.floor(w * 0.34), false, def_fg)
     local dsz = tw_def:getSize()
     local def_w = dsz.w + scale(16)
     local def_x = x0 + math.floor((w - def_w) / 2)
@@ -4339,7 +4397,7 @@ function ScrubberMenu:_paintPicker(bb, r, border, inner_w, content_top, content_
 
     local apply_pressed = (self._pressed_btn == "pick_apply")
     local apply_col = (has_changes or apply_pressed) and BLACK or GRAY
-    local tw_apply = fitTextWidget(_("Apply"), 11, 8, math.floor(w * 0.3), true, apply_col)
+    local tw_apply = fitTextWidget(_("Apply"), roomy and 13 or 11, 8, math.floor(w * 0.3), true, apply_col)
     local asz = tw_apply:getSize()
     local apply_x = x0 + w - asz.w
     if apply_pressed then
@@ -4433,7 +4491,7 @@ function ScrubberMenu:paintTo(bb, x, y)
     end
 
     local content_top = tab_y + tab_h
-    local content_h = scale(QUICK_CONTENT_H)
+    local content_h = self.content_h or scale(QUICK_CONTENT_H)
 
     -- ====================================================
     -- CONTENIDO PESTAÑA 1: RÁPIDO
@@ -4447,17 +4505,27 @@ function ScrubberMenu:paintTo(bb, x, y)
         -- márgenes internos de las cajas de toque no cuentan): arriba · swatches→brillo · brillo→íconos · abajo.
         if not show_status then self._status_dimens = {} end
         local footer_h = show_status and scale(STATUS_FOOTER_H) or 0
-        local swatch_h = scale(40)
+        -- Con el tamaño Large (más alto) los elementos crecen un poco, en vez de solo separarse más entre sí
+        local roomy = (self.content_h or 0) > scale(QUICK_CONTENT_H)
+        local swatch_h = roomy and scale(52) or scale(40)
         local light_slider = self:_getLightSlider()   -- nil: el dispositivo no da acceso al nivel → solo queda el toggle
-        local head_h = scale(24)                       -- cabecera: lo que mide el toggle
-        local head_gap = scale(6)                      -- aire entre la cabecera y el slider
-        local slider_h = light_slider and scale(18) or 0   -- alto visible del slider = la perilla (la zona de toque es más alta)
+        local head_h = roomy and scale(30) or scale(24)     -- cabecera: lo que mide el toggle
+        local head_gap = roomy and scale(10) or scale(6)    -- aire entre la cabecera y el slider
+        local slider_h = light_slider and (roomy and scale(22) or scale(18)) or 0   -- alto visible del slider = la perilla (la zona de toque es más alta)
         local block_h = head_h + (light_slider and (head_gap + slider_h) or 0)
-        local bottom_h = scale(44)                     -- caja de toque de los íconos de abajo
-        local icon_vis = scale(34)                     -- alto visible de la fila de abajo: lo que mide la píldora de búsqueda
+        local bottom_h = roomy and scale(52) or scale(44)   -- caja de toque de los íconos de abajo
+        local icon_vis = roomy and scale(40) or scale(34)   -- alto visible de la fila de abajo: lo que mide la píldora de búsqueda
         local G = math.floor((content_h - footer_h - swatch_h - block_h - icon_vis) / 4)
-        local swatch_y = content_top + G
-        local block_y = swatch_y + swatch_h + G
+        -- Con Large los botones de claro / oscuro suben (menos aire arriba) y el espacio que sobra se reparte entre los
+        -- tres espacios de abajo. En Medium los cuatro espacios siguen siendo iguales.
+        local G_top, G_mid = G, G
+        if roomy then
+            local spare = content_h - footer_h - swatch_h - block_h - icon_vis
+            G_top = math.floor(G * 0.5)
+            G_mid = math.floor((spare - G_top) / 3)
+        end
+        local swatch_y = content_top + G_top
+        local block_y = swatch_y + swatch_h + G_mid
         local gap = scale(14)
         local swatch_w = math.floor((r.w - (pad * 2) - gap) / 2)
         local swatch_r = scale(8)
@@ -4511,7 +4579,7 @@ function ScrubberMenu:paintTo(bb, x, y)
         self:_paintLightBlock(bb, row_x, row_w, block_y, head_h, head_gap, slider_h, light_slider)
 
         -- Fila de abajo: sus íconos quedan a G del bloque de brillo
-        local bottom_y = block_y + block_h + G - math.floor((bottom_h - icon_vis) / 2)
+        local bottom_y = block_y + block_h + G_mid - math.floor((bottom_h - icon_vis) / 2)
 
         -- Pie de estado: pegado al borde de abajo del contenido
         if show_status then
@@ -4521,17 +4589,17 @@ function ScrubberMenu:paintTo(bb, x, y)
         -- Fila de abajo: [ Search 🔍 ] ····· [acciones] [ajustes]. Todo queda DENTRO de los bordes de los swatches
         -- (row_x … row_x + row_w): la píldora de búsqueda ocupa lo que sobra a la izquierda y los dos íconos van
         -- juntos a la derecha, con el de ajustes tocando el borde de adentro del cuadrado de noche.
-        local isz_box = scale(32)
+        local isz_box = roomy and scale(36) or scale(32)
         local icon_gap = scale(4)
         local pill_gap = scale(10)
         local set_x = row_x + row_w - isz_box
         local act_x = set_x - icon_gap - isz_box
         local pill_w = act_x - pill_gap - row_x
-        local pill_h = scale(34)
+        local pill_h = icon_vis
         local pill_y = bottom_y + math.floor((bottom_h - pill_h) / 2)
 
         -- Ícono centrado en center_x; al presionar se marca con el recuadro negro centrado sobre el ícono
-        local box_sz = scale(38)
+        local box_sz = roomy and scale(44) or scale(38)
         local function paintCellIcon(icon, center_x, pressed)
             if not icon then return end
             local isz = icon:getSize()
@@ -4556,7 +4624,7 @@ function ScrubberMenu:paintTo(bb, x, y)
             local isz = self.icon_search and self.icon_search:getSize() or { w = 0, h = 0 }
             local ipad = scale(14)
             local tw_s = TextWidget:new{
-                text = _("Search"), face = Font:getFace("cfont", scaleText(11)), fgcolor = fg,
+                text = _("Search"), face = Font:getFace("cfont", scaleText(roomy and 13 or 11)), fgcolor = fg,
                 max_width = pill_w - ipad * 2 - isz.w - scale(8),
             }
             local tsz = tw_s:getSize()
@@ -4682,7 +4750,9 @@ function ScrubberMenu:paintTo(bb, x, y)
         r1_y = content_top
         self.btn_font_row_dimen = Geom:new{ x = r.x + border, y = r1_y, w = inner_w, h = row_h }
 
-        local chev_sz = scale(16)
+        -- Con el tamaño Large (más alto) los controles y los textos crecen un poco en vez de quedar flotando
+        local roomy_aa = (self.content_h or 0) > scale(QUICK_CONTENT_H)
+        local chev_sz = roomy_aa and scale(20) or scale(16)
         local chev_x = row_x + row_w - chev_sz
         local chev_y = r1_y + math.floor((row_h - chev_sz) / 2)
 
@@ -4702,7 +4772,7 @@ function ScrubberMenu:paintTo(bb, x, y)
         local psz1 = has_pin1 and self.icon_pin:getSize() or { w = 0, h = 0 }
         local pin1_extra = has_pin1 and (scale(5) + psz1.w) or 0
         local max_font_w = math.max(scale(40), chev_x - row_x - scale(8) - pin1_extra)
-        local font_face_preview = getCreFace(cur_font, scaleText(13))
+        local font_face_preview = getCreFace(cur_font, scaleText(roomy_aa and 15 or 13))
 
         local tw_font = TextWidget:new{
             text = tostring(cur_font),
@@ -4722,8 +4792,8 @@ function ScrubberMenu:paintTo(bb, x, y)
         -- 2. FILA TAMAÑO DE TEXTO: [ − ]   Aa  22 pt   [ + ]
         r2_y = r1_y + row_h
 
-        local step_w = scale(42)
-        local step_h = scale(30)
+        local step_w = roomy_aa and scale(54) or scale(42)
+        local step_h = roomy_aa and scale(40) or scale(30)
         local step2_y = r2_y + math.floor((row_h - step_h) / 2)
         local right_step_x = row_x + row_w - step_w
 
@@ -4739,13 +4809,13 @@ function ScrubberMenu:paintTo(bb, x, y)
         local cur_sz = self:getBookFontSize()
         local tw_aa_ico = TextWidget:new{
             text = "\u{E97E}",
-            face = Font:getFace("cfont", scaleText(14)),
+            face = Font:getFace("cfont", scaleText(roomy_aa and 16 or 14)),
             bold = false,
             fgcolor = Blitbuffer.COLOR_BLACK,
         }
         local tw_sz_val = TextWidget:new{
             text = string.format("%d pt", cur_sz),
-            face = Font:getFace("cfont", scaleText(11)),
+            face = Font:getFace("cfont", scaleText(roomy_aa and 13 or 11)),
             bold = false,
             fgcolor = Blitbuffer.COLOR_BLACK,
         }
@@ -4782,13 +4852,13 @@ function ScrubberMenu:paintTo(bb, x, y)
         local cur_sp = self:getBookLineSpacing()
         local tw_eq_ico = TextWidget:new{
             text = "\u{E977}",
-            face = Font:getFace("cfont", scaleText(14)),
+            face = Font:getFace("cfont", scaleText(roomy_aa and 16 or 14)),
             bold = false,
             fgcolor = Blitbuffer.COLOR_BLACK,
         }
         local tw_sp_val = TextWidget:new{
             text = string.format("%d%%", cur_sp),
-            face = Font:getFace("cfont", scaleText(11)),
+            face = Font:getFace("cfont", scaleText(roomy_aa and 13 or 11)),
             bold = false,
             fgcolor = Blitbuffer.COLOR_BLACK,
         }
@@ -4813,7 +4883,7 @@ function ScrubberMenu:paintTo(bb, x, y)
         -- 4. FILA INFERIOR: píldora segmentada (columnas / modo de vista) + botón More (⋮) + rotar
         local r4_y = r3_y + row_h
 
-        local opt_h = scale(34)
+        local opt_h = ((self.content_h or 0) > scale(QUICK_CONTENT_H)) and scale(44) or scale(34)
         local opt_y = r4_y + math.floor((row_h - opt_h) / 2)
         local btn_sz = opt_h   -- círculo: mismo alto que la píldora segmentada
         local btn_gap = scale(8)
@@ -4934,7 +5004,8 @@ function ScrubberMenu:paintTo(bb, x, y)
                 table.insert(self.font_row_dimens, { dimen = row_rect, font = fname })
 
                 local is_sel = (fname == cur_font)
-                local item_face = getCreFace(fname, scaleText(13))
+                -- Con el tamaño Large las letras crecen un poco (la altura de fila y la cantidad de filas no cambian)
+                local item_face = getCreFace(fname, scaleText(((self.content_h or 0) > scale(QUICK_CONTENT_H)) and 15 or 13))
 
                 -- "Aa" en la propia fuente de la fila: hace de ícono. Columna de ancho fijo para alinear los nombres.
                 local tw_aa = TextWidget:new{
@@ -4944,7 +5015,7 @@ function ScrubberMenu:paintTo(bb, x, y)
                     fgcolor = Blitbuffer.COLOR_BLACK,
                 }
                 local aa_sz = tw_aa:getSize()
-                local aa_col_w = scale(36)
+                local aa_col_w = ((self.content_h or 0) > scale(QUICK_CONTENT_H)) and scale(40) or scale(36)
                 local aa_x = r.x + pad + math.floor((aa_col_w - math.min(aa_sz.w, aa_col_w)) / 2)
                 tw_aa:paintTo(bb, aa_x, curr_y + math.floor((rh - aa_sz.h) / 2))
                 tw_aa:free()
@@ -4963,7 +5034,7 @@ function ScrubberMenu:paintTo(bb, x, y)
                 tw_f:free()
 
                 if is_sel then
-                    local tw_c = TextWidget:new{ text = "✓", face = Font:getFace("cfont", scaleText(13)), bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+                    local tw_c = TextWidget:new{ text = "✓", face = Font:getFace("cfont", scaleText(((self.content_h or 0) > scale(QUICK_CONTENT_H)) and 15 or 13)), bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
                     local csz = tw_c:getSize()
                     tw_c:paintTo(bb, r.x + r.w - pad - csz.w, curr_y + math.floor((rh - csz.h) / 2))
                     tw_c:free()
@@ -5055,7 +5126,8 @@ function ScrubberMenu:paintTo(bb, x, y)
         local m_pad = scale(12)
         local row_x = r.x + m_pad
         local right = r.x + r.w - m_pad
-        local base_fsz = math.max(8, scaleText(10))
+        local roomy_l = ((self.content_h or 0) > scale(QUICK_CONTENT_H))   -- Large: letras y botones un poco más grandes, mismas filas
+        local base_fsz = math.max(8, scaleText(roomy_l and 12 or 10))
         local row_face = Font:getFace("cfont", base_fsz)
         local val_face = Font:getFace("cfont", base_fsz)
 
@@ -5067,7 +5139,7 @@ function ScrubberMenu:paintTo(bb, x, y)
                 -- Rótulo de sección: texto chico, gris y en negrita, pegado a las filas de abajo
                 local tw_sec = TextWidget:new{
                     text = tostring(row.section),
-                    face = Font:getFace("cfont", scaleText(9)),
+                    face = Font:getFace("cfont", scaleText(roomy_l and 10 or 9)),
                     bold = true,
                     fgcolor = Blitbuffer.COLOR_DARK_GRAY,
                     max_width = r.w - m_pad * 2,
@@ -5092,8 +5164,8 @@ function ScrubberMenu:paintTo(bb, x, y)
             local lbl_off = 0   -- corrimiento del nombre cuando la fila lleva un ícono al inicio
 
             if row.kind == "step" then
-                local step_w = scale(26)
-                local step_h = math.min(scale(22), rh - scale(6))
+                local step_w = roomy_l and scale(32) or scale(26)
+                local step_h = math.min(roomy_l and scale(28) or scale(22), rh - scale(6))
                 local minus_x = row_x
                 local plus_x = right - step_w
                 local sy = ry + math.floor((rh - step_h) / 2)
@@ -5303,7 +5375,7 @@ function ScrubberMenu:paintTo(bb, x, y)
                 table.insert(self.action_row_dimens, { dimen = row_rect, id = act_id })
 
                 local icon_name = self:getActionIcon(act)
-                local icon_sz = scale(18)
+                local icon_sz = ((self.content_h or 0) > scale(QUICK_CONTENT_H)) and scale(22) or scale(18)
                 local icon_widget = loadSvg(icon_name, icon_sz, Blitbuffer.COLOR_BLACK)
                 local text_x = r.x + pad
 
@@ -5316,7 +5388,7 @@ function ScrubberMenu:paintTo(bb, x, y)
                 local max_w = inner_w - (text_x - (r.x + border)) - scale(8)
                 local tw_act = TextWidget:new{
                     text = act_title,
-                    face = Font:getFace("cfont", scaleText(13)),
+                    face = Font:getFace("cfont", scaleText(((self.content_h or 0) > scale(QUICK_CONTENT_H)) and 15 or 13)),
                     bold = false,
                     fgcolor = Blitbuffer.COLOR_BLACK,
                     max_width = math.max(scale(40), max_w),

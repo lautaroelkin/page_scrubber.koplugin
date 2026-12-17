@@ -22,6 +22,9 @@
          (o la única que hay).
     Si no se la puede identificar, el botón de bookmark queda deshabilitado y "expandir" sigue funcionando.
 
+    Solo está activo cuando el Selection menu del plugin está activado (no tiene ajuste propio); con el
+    Selection menu apagado, mantener apretado una imagen abre directo el visor nativo de KOReader.
+
     Se guarda la página donde estaba al marcarla (junto con la firma del layout), así Pins puede mostrar
     "Pág N" y el capítulo aunque ese libro nunca se haya escaneado.
 ]]--
@@ -78,7 +81,13 @@ local function compact(buttons)
     end
 end
 
+-- Va atado al Selection menu del plugin (no tiene un ajuste propio): con el Selection menu activado, mantener
+-- apretado una imagen muestra este cartel; con el Selection menu apagado se abre directo el visor nativo de
+-- KOReader, como siempre. Se evalúa en cada mantener apretado, así que el cambio vale al instante.
 function M.enabled(ui)
+    if not (G_reader_settings and G_reader_settings:readSetting("page_scrubber_selection_menu_enabled") == true) then
+        return false
+    end
     return (ui and ui.rolling and ui.document and Scanner.isSupported(ui)) and true or false
 end
 
