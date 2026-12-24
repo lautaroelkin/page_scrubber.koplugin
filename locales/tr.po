@@ -523,3 +523,8 @@ msgstr "Sıfırla"
 msgid "Disabled"
 msgstr "Devre dışı"
 
+msgid "Follow book text size"
+msgstr "Kitap yazı boyutunu izle"
+
+msgid "Follow screen DPI"
+msgstr "Ekran DPI değerini izle"

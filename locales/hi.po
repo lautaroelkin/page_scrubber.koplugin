@@ -530,4 +530,8 @@ msgstr "रीसेट करें"
 msgid "Disabled"
 msgstr "अक्षम"
 
+msgid "Follow book text size"
+msgstr "पुस्तक के अक्षर आकार के अनुसार"
 
+msgid "Follow screen DPI"
+msgstr "स्क्रीन DPI के अनुसार"

@@ -562,3 +562,9 @@ msgstr "Сбросить"
 
 msgid "Disabled"
 msgstr "Отключено"
+
+msgid "Follow book text size"
+msgstr "Как размер текста книги"
+
+msgid "Follow screen DPI"
+msgstr "По DPI экрана"

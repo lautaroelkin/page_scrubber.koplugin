@@ -523,3 +523,9 @@ msgstr "Tilbakestill"
 
 msgid "Disabled"
 msgstr "Deaktivert"
+
+msgid "Follow book text size"
+msgstr "Følg bokens tekststørrelse"
+
+msgid "Follow screen DPI"
+msgstr "Følg skjermens DPI"

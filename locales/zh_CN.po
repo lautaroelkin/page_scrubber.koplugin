@@ -537,3 +537,8 @@ msgstr "重置"
 msgid "Disabled"
 msgstr "已禁用"
 
+msgid "Follow book text size"
+msgstr "跟随书籍字号"
+
+msgid "Follow screen DPI"
+msgstr "跟随屏幕 DPI"

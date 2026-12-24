@@ -510,3 +510,9 @@ msgstr "Resetten"
 
 msgid "Disabled"
 msgstr "Uitgeschakeld"
+
+msgid "Follow book text size"
+msgstr "Tekstgrootte van boek volgen"
+
+msgid "Follow screen DPI"
+msgstr "Scherm-DPI volgen"

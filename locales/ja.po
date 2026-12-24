@@ -543,3 +543,8 @@ msgstr "リセット"
 msgid "Disabled"
 msgstr "無効"
 
+msgid "Follow book text size"
+msgstr "本の文字サイズに合わせる"
+
+msgid "Follow screen DPI"
+msgstr "画面のDPIに合わせる"
