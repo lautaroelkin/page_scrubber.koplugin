@@ -546,5 +546,8 @@ msgstr "Zresetuj"
 msgid "Disabled"
 msgstr "Wyłączone"
 
+msgid "Follow book text size"
+msgstr "Jak rozmiar tekstu książki"
 
-
+msgid "Follow screen DPI"
+msgstr "Według DPI ekranu"

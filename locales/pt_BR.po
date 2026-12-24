@@ -1708,3 +1708,9 @@ msgstr "Botões de filtro"
 
 msgid "Customize"
 msgstr "Personalizar"
+
+msgid "Follow book text size"
+msgstr "Seguir o tamanho do livro"
+
+msgid "Follow screen DPI"
+msgstr "Seguir o DPI da tela"
