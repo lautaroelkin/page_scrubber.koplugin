@@ -312,6 +312,8 @@ function TocLandscapeView.paint(toc, bb)
     end
 
     -- Persiana exterior limpia sin tramas ni sombras
+    -- Contorno blanco por debajo del borde negro, para separarlo del fondo punteado
+    paintBottomRoundedTab(bb, 0, 0, sw, pd.h + S(4), tab_radius, Blitbuffer.COLOR_WHITE)
     paintBottomRoundedTab(bb, 0, 0, sw, pd.h, tab_radius, Blitbuffer.COLOR_BLACK)
     paintBottomRoundedTab(bb, b_thick, 0, sw - (b_thick * 2), pd.h - b_thick, math.max(1, tab_radius - b_thick), Blitbuffer.COLOR_WHITE)
 

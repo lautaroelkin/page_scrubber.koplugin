@@ -7,7 +7,8 @@
       · el texto de la nota en un recuadro gris relleno con esquinas redondeadas;
       · los botones de abajo en las esquinas: Cancel (solo texto) a la izquierda y Save (píldora
         negra) a la derecha; el texto se desplaza con el scroll de KOReader;
-      · Paste (inserta el texto subrayado) arriba a la derecha, como el botón "Paste" nativo.
+      · Paste (inserta el texto subrayado) en la fila de abajo, al lado de Save;
+      estilo y color (solo en highlights) arriba a la derecha.
 
     El texto se escribe con el InputText de KOReader (mismo teclado, mismo cursor, mismo scroll),
     así que solo cambia lo que se ve. Al guardar o cancelar hace exactamente lo mismo que
@@ -25,6 +26,7 @@ local Blitbuffer     = require("ffi/blitbuffer")
 local Device         = require("device")
 local Event          = require("ui/event")
 local Geom           = require("ui/geometry")
+local ImageWidget    = require("ui/widget/imagewidget")
 local GestureRange   = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputText      = require("ui/widget/inputtext")
@@ -122,6 +124,7 @@ local Dlg = InputContainer:extend{
     -- activos" (igual que InputDialog); sin esto los botones y el toque en el texto no llegaban.
     is_always_active = true,
     title = "",
+    title_icon = nil,    -- ícono en lugar del título (notas); los campos de una línea usan title
     header = nil,        -- línea de arriba del texto (página, capítulo…)
     text = "",           -- la nota actual
     paste_text = nil,    -- texto subrayado para el botón Paste (nil: sin botón)
@@ -130,6 +133,9 @@ local Dlg = InputContainer:extend{
     on_cancel = nil,
     single_line = false, -- un campo de una línea (por ejemplo el nombre de un archivo): sin Enter ni Paste
     use_kk = false,      -- teclado de KiKome en vez del de KOReader
+    marks = nil,         -- píldoras de estilo y color (solo highlights; ver M.show)
+    style = nil,         -- estilo elegido
+    color = nil,         -- clave del color elegido
 }
 
 function Dlg:init()
@@ -288,6 +294,10 @@ function Dlg:_release()
         pcall(function() if w.free then w:free() end end)
     end
     self.labels = {}
+    if self.color_lbl then
+        pcall(function() self.color_lbl:free() end)
+        self.color_lbl = nil
+    end
     if self.strip then
         pcall(function() self.strip:free() end)
         self.strip, self.strip_w = nil, nil
@@ -318,10 +328,25 @@ function Dlg:_layout(kb_h)
     g.card_w = math.min(sw - U(16), math.max(U(300), math.floor(math.min(sw, sh) * 0.94)))
     g.inner_w = g.card_w - 2 * g.pad
 
-    -- Fila de arriba (título y Paste), encabezado
+    -- Fila de arriba (título y píldoras), encabezado
     g.top_y = g.border + g.pad
     g.top_h = U(34)
     local y = g.top_y + g.top_h
+
+    -- Píldoras: a la derecha del título; si no entran, en una segunda fila
+    if self.marks then
+        g.cell_w = U(34)
+        g.style_w = #self.marks.styles * g.cell_w
+        g.color_w = math.min(U(8) + U(20) + U(6) + self.color_name_w + U(12), g.inner_w - g.style_w - U(8))
+        g.two_rows = self.title_w:getSize().w + U(10) + g.style_w + U(8) + g.color_w > g.inner_w
+        if g.two_rows then
+            g.pill_y = y + U(6)
+            y = g.pill_y + g.top_h + U(2)
+        else
+            g.pill_y = g.top_y
+        end
+    end
+
     if self.hdr then
         g.hdr_y = y
         y = y + self.hdr:getSize().h + U(4)
@@ -333,10 +358,11 @@ function Dlg:_layout(kb_h)
     g.row_h = U(44)
     g.below = U(12) + g.row_h + g.pad + g.border
 
-    -- Arriba del teclado, sin tapar los botones
-    local avail = sh - kb_h - U(14)
+    -- El recuadro gris ocupa todo el alto libre sobre el teclado: la tarjeta llega casi hasta el borde de arriba
+    -- (U(8) abajo + U(6) y el contorno blanco arriba)
+    local avail = sh - kb_h - U(14) - g.halo
     local field_h = avail - g.field_y - g.below
-    g.field_h = math.max(U(70), math.min(field_h, math.floor(sh * 0.40)))
+    g.field_h = math.max(U(g.two_rows and 50 or 70), field_h)
     if self.single_line then g.field_h = U(56) end
     g.card_h = g.field_y + g.field_h + g.below
     g.card_x = math.floor((sw - g.card_w) / 2)
@@ -365,7 +391,11 @@ function Dlg:_buildInner(text)
     local inner_max = Screen:getWidth() - 2 * U(30)
 
     -- Textos (se miden una vez; el alto no depende del teclado)
-    self.title_w = keep(TextWidget:new{ text = self.title, face = face(17), bold = true, max_width = inner_max })
+    if self.title_icon then
+        self.title_w = keep(iconWidget(self.title_icon, U(20), BLACK))
+    else
+        self.title_w = keep(TextWidget:new{ text = self.title, face = face(17), bold = true, max_width = inner_max })
+    end
     self.hdr = nil
     local header = tostring(self.header or "")
     header = header:gsub("%s+", " ")
@@ -376,6 +406,28 @@ function Dlg:_buildInner(text)
     self.paste_w = nil
     if not self.single_line and self.paste_text and self.paste_text ~= "" then
         self.paste_w = keep(TextWidget:new{ text = self.paste_label, face = face(14), bgcolor = C_IDLE })
+    end
+    self.style_icons = {}
+    if self.marks then
+        for i, st in ipairs(self.marks.styles) do
+            if st.icon then
+                local ok, w = pcall(function()
+                    return ImageWidget:new{
+                        file = st.icon, width = U(20), height = U(20),
+                        alpha = true, fgcolor = BLACK,
+                        original_in_nightmode = false, file_do_cache = false,
+                    }
+                end)
+                if ok and w then self.style_icons[i] = keep(w) end
+            end
+        end
+        -- La píldora de color mide según el nombre más largo: al cambiar de color no se mueve nada
+        self.color_name_w = 0
+        for _i, c in ipairs(self.marks.colors) do
+            local tw = TextWidget:new{ text = c[1], face = face(14) }
+            self.color_name_w = math.max(self.color_name_w, tw:getSize().w)
+            tw:free()
+        end
     end
     self.cancel_w = keep(TextWidget:new{ text = self.cancel_label, face = face(16), bgcolor = WHITE })
     self.save_w = keep(TextWidget:new{ text = self.save_label, face = face(16), bold = true, fgcolor = WHITE, bgcolor = BLACK })
@@ -416,23 +468,14 @@ function Dlg:_buildInner(text)
     local tsz = self.title_w:getSize()
     self.title_pos = { x = cx + pad, y = cy + g.top_y + math.floor((g.top_h - tsz.h) / 2) }
 
-    self.r_paste = nil
-    if self.paste_w then
-        local psz = self.paste_w:getSize()
-        local ph = U(32)
-        local pw = psz.w + 2 * U(16)
-        self.r_paste = { x = cx + g.card_w - pad - pw, y = cy + g.top_y + math.floor((g.top_h - ph) / 2), w = pw, h = ph }
-        self.paste_lbl_pos = {
-            x = self.r_paste.x + math.floor((pw - psz.w) / 2),
-            y = self.r_paste.y + math.floor((ph - psz.h) / 2),
-        }
-    end
     if self.hdr then self.hdr_pos = { x = cx + pad, y = cy + g.hdr_y } end
+
+    self:_placePills()
 
     self.r_field = { x = cx + pad, y = cy + g.field_y, w = g.inner_w, h = g.field_h }
     self.input_pos = { x = self.r_field.x + g.fpad, y = self.r_field.y + g.fpad }
 
-    -- Fila de abajo: Cancel (solo texto, esquina izquierda) y Save (píldora, esquina derecha)
+    -- Fila de abajo: Cancel (solo texto, izquierda), Paste (píldora gris) pegado a Save (píldora, derecha)
     local row_y = self.r_field.y + g.field_h + U(12)
     -- Cancel no tiene fondo pero ocupa el mismo lugar que tendría como botón (igual ancho que Save),
     -- con el texto centrado ahí, así no queda pegado al borde izquierdo
@@ -444,6 +487,18 @@ function Dlg:_buildInner(text)
         y = row_y + math.floor((g.row_h - csz.h) / 2),
     }
     self.r_save = { x = cx + g.card_w - pad - bw, y = row_y, w = bw, h = g.row_h }
+    self.r_paste = nil
+    if self.paste_w then
+        local psz = self.paste_w:getSize()
+        local ph = U(36)
+        local pw = math.min(psz.w + 2 * U(16), g.inner_w - 2 * bw - U(16))
+        pw = math.max(pw, psz.w + U(12))
+        self.r_paste = { x = self.r_save.x - U(8) - pw, y = row_y + math.floor((g.row_h - ph) / 2), w = pw, h = ph }
+        self.paste_lbl_pos = {
+            x = self.r_paste.x + math.floor((pw - psz.w) / 2),
+            y = self.r_paste.y + math.floor((ph - psz.h) / 2),
+        }
+    end
 end
 
 function Dlg:cardRegion()
@@ -494,6 +549,178 @@ local function chip(bb, r, color, label, pos)
         pos and pos.y or (r.y + math.floor((r.h - sz.h) / 2)))
 end
 
+-- ── Píldoras de estilo y color ──────────────────────────────────────────────
+function Dlg:_colorEntry()
+    for _i, c in ipairs(self.marks.colors) do
+        if c[2] == self.color then return c end
+    end
+end
+
+function Dlg:_buildColorLabel()
+    if self.color_lbl then
+        self.color_lbl:free()
+        self.color_lbl = nil
+    end
+    local entry = self:_colorEntry()
+    self.color_lbl = TextWidget:new{
+        text = entry and entry[1] or tostring(self.color),
+        face = face(14),
+        fgcolor = BLACK,
+        max_width = math.max(U(10), self.g.color_w - U(46)),
+    }
+end
+
+-- Ubica las píldoras según lo elegido: la de color mide lo que ocupa su nombre y con invert (que no usa
+-- color) no está. g.color_w es el ancho máximo (el del nombre más largo), con el que se decidió si van en
+-- una o dos filas: así cambiar de color o de estilo no mueve el texto de la nota.
+function Dlg:_placePills()
+    self.r_styles, self.r_style_pill, self.r_color = nil, nil, nil
+    if not self.marks then return end
+    local g, card = self.g, self.card
+    local py = card.y + g.pill_y
+    local right = card.x + card.w - g.pad
+
+    local color_w
+    if self.style ~= "invert" then
+        self:_buildColorLabel()
+        color_w = math.min(U(8) + U(20) + U(6) + self.color_lbl:getSize().w + U(12), g.color_w)
+    end
+
+    local style_x
+    if g.two_rows then
+        style_x = card.x + g.pad
+    else
+        style_x = right - g.style_w - (color_w and (color_w + U(8)) or 0)
+    end
+    self.r_style_pill = { x = style_x, y = py, w = g.style_w, h = g.top_h }
+    self.r_styles = {}
+    for i = 1, #self.marks.styles do
+        self.r_styles[i] = { x = style_x + (i - 1) * g.cell_w, y = py, w = g.cell_w, h = g.top_h }
+    end
+    if color_w then
+        self.r_color = { x = right - color_w, y = py, w = color_w, h = g.top_h }
+    end
+end
+
+-- Reubica las píldoras y refresca toda su fila (lo que ocupaban antes y lo que ocupan ahora)
+function Dlg:_updatePills()
+    self:_placePills()
+    local c, g = self.card, self.g
+    self:_dirty({ x = c.x + g.border, y = c.y + g.pill_y, w = c.w - 2 * g.border, h = g.top_h })
+end
+
+-- Invierte dentro de un rectángulo con las puntas redondas (efecto de apretado / opción elegida)
+local function invertPill(bb, x, y, w, h)
+    local r = math.floor(math.min(w, h) / 2)
+    for j = 0, h - 1 do
+        local edge = math.min(j, h - 1 - j)
+        local inset = 0
+        if edge < r then
+            local dy = r - edge - 0.5
+            inset = r - math.ceil(math.sqrt(r * r - dy * dy))
+        end
+        bb:invertRect(x + inset, y + j, w - 2 * inset, 1)
+    end
+end
+
+function Dlg:_paintMarks(bb, x, y)
+    local p = self.r_style_pill
+    bb:paintRoundedRect(x + p.x, y + p.y, p.w, p.h, C_IDLE, math.floor(p.h / 2))
+    for i, st in ipairs(self.marks.styles) do
+        local r = self.r_styles[i]
+        local d = math.min(r.w, r.h) - U(2)
+        local dx = x + r.x + math.floor((r.w - d) / 2)
+        local dy = y + r.y + math.floor((r.h - d) / 2)
+        local selected = st.key == self.style
+        -- El elegido: círculo blanco con el ícono, invertido (queda negro con el ícono blanco)
+        if selected then bb:paintRoundedRect(dx, dy, d, d, WHITE, math.floor(d / 2)) end
+        local icon = self.style_icons[i]
+        if icon then
+            local sz = icon:getSize()
+            icon:paintTo(bb, dx + math.floor((d - sz.w) / 2), dy + math.floor((d - sz.h) / 2))
+        end
+        if selected then invertPill(bb, dx, dy, d, d) end
+    end
+
+    local c = self.r_color
+    if not c then return end   -- invert: sin color
+    bb:paintRoundedRect(x + c.x, y + c.y, c.w, c.h, C_IDLE, math.floor(c.h / 2))
+    local d = U(20)
+    local dx, dy = x + c.x + U(8), y + c.y + math.floor((c.h - d) / 2)
+    bb:paintRoundedRect(dx, dy, d, d, BLACK, math.floor(d / 2))
+    local inner = d - 2 * U(2)
+    local entry = self:_colorEntry()
+    local fill = entry and entry[3] or Blitbuffer.COLOR_GRAY
+    local ok = pcall(self.marks.paint_color, bb, dx + U(2), dy + U(2), inner, inner, math.floor(inner / 2), fill)
+    if not ok then
+        bb:paintRoundedRect(dx + U(2), dy + U(2), inner, inner, Blitbuffer.COLOR_GRAY, math.floor(inner / 2))
+    end
+    local sz = self.color_lbl:getSize()
+    -- El texto se dibuja sin fondo propio, sobre la píldora
+    self.color_lbl:paintTo(bb, dx + d + U(6), y + c.y + math.floor((c.h - sz.h) / 2))
+    if self._pressed == "color" then invertPill(bb, x + c.x, y + c.y, c.w, c.h) end
+end
+
+function Dlg:_dirty(r, mode)
+    local region = Geom:new{ x = r.x, y = r.y, w = r.w, h = r.h }
+    UIManager:setDirty(self, function() return mode or "ui", region end)
+end
+
+-- Efecto de apretado: se ve el botón invertido un instante y recién después corre la acción
+function Dlg:_press(name, rect, action)
+    if self._pressed then return end
+    self._pressed = name
+    self:_dirty(rect, "fast")
+    UIManager:forceRePaint()
+    UIManager:scheduleIn(0.1, function()
+        self._pressed = nil
+        if self._closed then return end
+        self:_dirty(rect)
+        action()
+    end)
+end
+
+function Dlg:setStyle(style)
+    if style == self.style then return end
+    self.style = style
+    self:_updatePills()
+end
+
+function Dlg:openColorPicker()
+    if self._picker then return end
+    local function done(key)
+        self._picker = nil
+        if self._closed then return end
+        if key then
+            self.color = key
+            self:_placePills()
+        end
+        self:_dirty(self:_allRegion())
+    end
+    local ok, popup = pcall(self.marks.pick_color, self.color, done)
+    if ok then
+        self._picker = popup
+    else
+        logger.warn("PageScrubber: no se pudo abrir el selector de colores:", popup)
+    end
+end
+
+-- Con el selector de colores abierto, nada llega al diálogo ni al texto (este widget está "siempre activo" y
+-- recibiría los gestos que el selector no usa, como el deslizamiento). La tecla Atrás cierra solo el selector.
+function Dlg:handleEvent(event)
+    if self._picker then
+        local h = event.handler
+        if h == "onGesture" or h == "onTextInput" or h == "onKeyRepeat" then return true end
+        if h == "onKeyPress" then
+            local picker = self._picker
+            self._picker = nil
+            UIManager:close(picker)
+            return true
+        end
+    end
+    return InputContainer.handleEvent(self, event)
+end
+
 function Dlg:paintTo(bb, x, y)
     local c, g = self.card, self.g
     if not (c and g) then return end
@@ -511,7 +738,9 @@ function Dlg:paintTo(bb, x, y)
         local r = self.r_paste
         chip(bb, { x = x + r.x, y = y + r.y, w = r.w, h = r.h }, C_IDLE, self.paste_w,
             { x = x + self.paste_lbl_pos.x, y = y + self.paste_lbl_pos.y })
+        if self._pressed == "paste" then invertPill(bb, x + r.x, y + r.y, r.w, r.h) end
     end
+    if self.r_style_pill then self:_paintMarks(bb, x, y) end
 
     -- El recuadro gris con el texto
     local f = self.r_field
@@ -546,6 +775,10 @@ end
 function Dlg:_close()
     if self._closed then return end
     self._closed = true
+    if self._picker then
+        UIManager:close(self._picker)
+        self._picker = nil
+    end
     UIManager:close(self, "flashui", self:cardRegion())
 end
 
@@ -598,7 +831,19 @@ function Dlg:onTapCard(_arg, ges)
     end
     if inRect(self.r_cancel, pos) then return self:cancel() end
     if inRect(self.r_save, pos) then return self:save() end
-    if inRect(self.r_paste, pos) then self:paste(); return true end
+    if inRect(self.r_paste, pos) then
+        self:_press("paste", self.r_paste, function() self:paste() end)
+        return true
+    end
+    if self.r_styles then
+        for i, r in ipairs(self.r_styles) do
+            if inRect(r, pos) then self:setStyle(self.marks.styles[i].key); return true end
+        end
+        if inRect(self.r_color, pos) then
+            self:_press("color", self.r_color, function() self:openColorPicker() end)
+            return true
+        end
+    end
     -- Un toque en el texto le llega al InputText
     if inRect(self.r_field, pos) then return false end
     -- Un toque fuera de la tarjeta (menos en el teclado) es como apretar Cancel
@@ -696,10 +941,41 @@ function M.show(bm, item_or_index, is_new_note, new_note, caller_callback, opts)
     local header = ""
     pcall(function() header = bm:_getDialogHeader(annotation) or "" end)
 
+    -- Estilo y color: solo en highlights (un marcador de página no tiene drawer)
+    local marks = annotation.drawer and opts.marks or nil
+    local style0 = marks and (annotation.drawer or marks.default_style)
+    local color0 = marks and (annotation.color or marks.default_color)
+
+    -- Aplica lo elegido en las píldoras (como editHighlightStyle / editHighlightColor de KOReader)
+    local function applyMarks(style, color)
+        local changed = style ~= style0 or color ~= color0
+        if is_new_note then changed = annotation.drawer ~= style or annotation.color ~= color end
+        if not changed then return end
+        local hl = bm.ui.highlight
+        local function pdf(action)
+            if not bm.ui.paging then return end
+            local ok, err = pcall(hl.writePdfAnnotation, hl, action, annotation)
+            if not ok then logger.warn("PageScrubber: fallo al actualizar el PDF:", action, err) end
+        end
+        pdf("delete")
+        annotation.drawer, annotation.color = style, color
+        pdf("save")
+        if item then item.drawer, item.color = style, color end
+        -- ReaderView guarda los recuadros de los highlights de la página con su estilo y color: sin vaciar esa
+        -- caché la página se sigue viendo como antes (el grid sí salía bien porque los calcula de nuevo)
+        local vh = bm.ui.view and bm.ui.view.highlight
+        if vh then vh.page_boxes = {} end
+        bm.ui:handleEvent(Event:new("RedrawCurrentPage"))
+        UIManager:setDirty(bm.ui.dialog, "ui")
+    end
+
     local dlg
     dlg = Dlg:new{
+        marks = marks,
+        style = style0,
+        color = color0,
         use_kk = useKikomeKeyboard(),
-        title = gettext("Edit note"),
+        title_icon = "gravity-ui--pencil-to-square",
         header = header,
         text = input_text or "",
         paste_text = annotation.text,
@@ -715,6 +991,7 @@ function M.show(bm, item_or_index, is_new_note, new_note, caller_callback, opts)
         on_save = function(value)
             value = value ~= "" and value or nil -- un texto vacío borra la nota
             annotation.note = value
+            if marks then applyMarks(dlg.style, dlg.color) end   -- antes del texto: el PDF recrea la anotación
             local type_after, datetime_updated
             if type_before ~= "bookmark" then
                 bm.ui.highlight:writePdfAnnotation("content", annotation, value or "")

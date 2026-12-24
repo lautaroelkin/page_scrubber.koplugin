@@ -632,45 +632,43 @@ local function getBookRawFontSize(ui)
     return size or 26
 end
 
--- Dictionary text size > Automatic: el texto del diccionario NO depende para nada del tamaño de letra del libro.
--- Igual que Text size > Automatic (ps_font.lua), usa los tamaños de KiKome: el cuerpo de la definición en 17
--- (el 17 de las filas de KiKome, que se escala una sola vez por la densidad de pantalla) y el resto con las
--- mismas diferencias de siempre (palabra +5, píldora -6, meta -1). Para cambiarlo, basta tocar este número.
+-- Dictionary text size: cambia SOLO la definición y la palabra buscada. Los botones, íconos y la píldora usan
+-- siempre los tamaños de KiKome.
+--   "normal"    = Follow book text size: el tamaño de letra del libro
+--   "automatic" = Follow screen DPI: fijo en 17, escalado por la densidad de pantalla (por defecto en instalaciones nuevas)
 local DICT_AUTO_BASE = 17
 
-local function isDictAutomatic()
-    return G_reader_settings ~= nil
-        and G_reader_settings:readSetting("page_scrubber_dict_font_size") == "automatic"
+-- Los tamaños que ya no existen (very_small, small, large, very_large) pasan a "automatic"; "normal" queda igual
+do
+    local pref = G_reader_settings and G_reader_settings:readSetting("page_scrubber_dict_font_size")
+    if pref ~= nil and pref ~= "normal" and pref ~= "automatic" then
+        pcall(function() G_reader_settings:saveSetting("page_scrubber_dict_font_size", "automatic") end)
+    elseif G_reader_settings and pref == nil then
+        -- Sin valor guardado: quien ya usaba el plugin (tiene algún ajuste suyo) sigue con el tamaño del libro;
+        -- una instalación nueva arranca siguiendo los DPI. Se guarda para decidirlo una sola vez.
+        local existing = false
+        for key in pairs(G_reader_settings.data or {}) do
+            if type(key) == "string" and key:find("^page_scrubber_") then existing = true; break end
+        end
+        pcall(function()
+            G_reader_settings:saveSetting("page_scrubber_dict_font_size", existing and "normal" or "automatic")
+        end)
+    end
 end
 
--- Tamaño base del texto del diccionario: el del libro, o el fijo de KiKome en modo Automatic
 local function getDictBaseFontSize(ui)
-    if isDictAutomatic() then return DICT_AUTO_BASE end
+    if not G_reader_settings or G_reader_settings:readSetting("page_scrubber_dict_font_size") ~= "normal" then
+        return DICT_AUTO_BASE
+    end
     return getBookRawFontSize(ui) or 26
 end
 
-local function getDictFontScale()
-    if not G_reader_settings then return 1.0 end
-    local pref = G_reader_settings:readSetting("page_scrubber_dict_font_size") or "normal"
-    if pref == "automatic" then return 1.0 end
-    if pref == "very_small" then return 0.70
-    elseif pref == "small" then return 0.85
-    elseif pref == "large" then return 1.15
-    elseif pref == "very_large" then return 1.30
-    end
-    return 1.0 -- "normal" (la del medio, escala actual 1:1)
-end
-
 local function getDictFontSize(ui)
-    local base_fs = getDictBaseFontSize(ui)
-    local font_scale = getDictFontScale()
-    return scale(math.max(8, math.floor(base_fs * font_scale + 0.5)))
+    return scale(math.max(8, math.floor(getDictBaseFontSize(ui) + 0.5)))
 end
 
 local function getMetaFontSize(ui)
-    local base_fs = getDictBaseFontSize(ui)
-    local font_scale = getDictFontScale()
-    return scale(math.max(7, math.floor((base_fs - 1) * font_scale + 0.5)))
+    return scale(math.max(7, math.floor(getDictBaseFontSize(ui) - 0.5)))
 end
 
 local function getDictLineHeight(ui)
@@ -729,8 +727,9 @@ local function getBaseCss(ui, bg_hex)
 %s
 
 @page { margin: 0; }
-body { margin: 0; padding: 0 0.2em 0 0; line-height: %s; }
+body { margin: 0; padding: 0; line-height: %s; }
 p, div, li { line-height: %s !important; margin: 0 0 0.28em 0; }
+p, div, li, dd { text-align: justify; }
 p:last-child, div:last-child, li:last-child { margin-bottom: 0 !important; }
 ol, ul { padding-left: 1.35em; margin-top: 0.18em; margin-bottom: 0.28em; }
 
@@ -1343,7 +1342,11 @@ function DictBadgePill:init()
     local pad_x = scale(16)   -- relleno generoso como la píldora "All" del buscador
     local pad_y = scale(5)
     local b = 0
-    local max_tw = self.max_width and math.max(scale(16), self.max_width - (pad_x + b) * 2) or nil
+    -- Chevron hacia abajo: solo cuando la píldora abre el menú, para que se note que es un botón
+    self._chev_w = self.callback and scale(10) or 0
+    self._chev_gap = self.callback and scale(7) or 0
+    local extra = self._chev_w + self._chev_gap
+    local max_tw = self.max_width and math.max(scale(16), self.max_width - (pad_x + b) * 2 - extra) or nil
     self.tw = TextWidget:new({
         text = self.text,
         face = self.face,
@@ -1353,7 +1356,7 @@ function DictBadgePill:init()
         truncate_with_ellipsis = true,
     })
     local tsz = self.tw:getSize()
-    local w = tsz.w + (pad_x + b) * 2
+    local w = tsz.w + extra + (pad_x + b) * 2
     local h = tsz.h + (pad_y + b) * 2
     self.dimen = Geom:new({ w = w, h = h })
     self._pad_x = pad_x + b
@@ -1374,8 +1377,21 @@ function DictBadgePill:paintTo(bb, x, y)
     local w, h = self.dimen.w, self.dimen.h
     local r = math.floor(h / 2)
     local pill_bg = FIELD_GRAY
+    self.dimen.x, self.dimen.y = x, y   -- el área de toque sigue a la píldora
     paintCornerRect(bb, x, y, w, h, r, pill_bg, true, true, true, true)
     self.tw:paintTo(bb, x + self._pad_x, y + self._pad_y)
+    if self._chev_w > 0 then
+        -- Dibujado a mano: dos trazos en diagonal que se juntan abajo
+        local cw = self._chev_w
+        local half = math.floor(cw / 2)
+        local t = math.max(2, scale(2))
+        local cx = x + self._pad_x + self.tw:getSize().w + self._chev_gap
+        local cy = y + math.floor((h - half - t) / 2)
+        for i = 0, half do
+            bb:paintRect(cx + i, cy + i, 1, t, Blitbuffer.COLOR_BLACK)
+            bb:paintRect(cx + 2 * half - i, cy + i, 1, t, Blitbuffer.COLOR_BLACK)
+        end
+    end
 end
 function DictBadgePill:free()
     if self.tw and self.tw.free then self.tw:free() end
@@ -1384,8 +1400,13 @@ end
 -- Fondo gris del texto del diccionario. Si en el Kindle igual parpadea en negro al cambiar de página,
 -- poné DEF_BOX_USE_GRAY = false y vuelve el fondo blanco de antes (no hay que tocar nada más).
 local DEF_BOX_USE_GRAY = true
-local DEF_BOX_GRAY = DEF_BOX_USE_GRAY and Blitbuffer.Color8(0xF3) or Blitbuffer.COLOR_WHITE
-local DEF_BOX_HEX  = DEF_BOX_USE_GRAY and "#F3F3F3" or "#FFFFFF"
+-- PRUEBA: recuadro blanco con contorno en vez de fondo gris. false = vuelve el fondo gris de antes.
+local DEF_BOX_OUTLINE = false
+local DEF_BOX_BORDER_COLOR = Blitbuffer.COLOR_BLACK   -- para gris: Blitbuffer.Color8(0x88)
+local DEF_BOX_BORDER_PX = 1.5                         -- grosor del contorno (antes de escalar)
+if DEF_BOX_OUTLINE then DEF_BOX_USE_GRAY = false end
+local DEF_BOX_GRAY = DEF_BOX_USE_GRAY and Blitbuffer.Color8(0xF7) or Blitbuffer.COLOR_WHITE
+local DEF_BOX_HEX  = DEF_BOX_USE_GRAY and "#F7F7F7" or "#FFFFFF"
 
 -- En e-ink, ScrollHtmlWidget pide un refresh "partial" al cambiar de página, y en el Kindle ese refresh hace el
 -- flash negro sobre el recuadro gris. Dentro de estas llamadas, todo "partial" se convierte en "ui" (sin flash).
@@ -1453,6 +1474,7 @@ local DefBoxContainer = WidgetContainer:extend({
     content = nil,
     width = nil,
     pad_x = nil,
+    pad_right = nil,
     pad_y = nil,
     radius = nil,
     bg_color = nil,
@@ -1460,13 +1482,14 @@ local DefBoxContainer = WidgetContainer:extend({
 function DefBoxContainer:init()
     local px = self.pad_x or scale(14)
     local py = self.pad_y or scale(11)
+    local pr = self.pad_right or px
     local c_sz = self.content:getSize()
-    local w = self.width or (c_sz.w + px * 2)
+    local w = self.width or (c_sz.w + px + pr)
     local h = c_sz.h + py * 2
     self.dimen = Geom:new({ w = w, h = h })
     self.frame = FrameContainer:new({
         padding_left = px,
-        padding_right = px,
+        padding_right = pr,
         padding_top = py,
         padding_bottom = py,
         bordersize = 0,
@@ -1479,7 +1502,14 @@ function DefBoxContainer:getSize() return self.dimen end
 function DefBoxContainer:paintTo(bb, x, y)
     local w, h = self.dimen.w, self.dimen.h
     local r = self.radius or scale(14)
-    paintCornerRect(bb, x, y, w, h, r, self.bg_color or DEF_BOX_GRAY, true, true, true, true)
+    if DEF_BOX_OUTLINE then
+        -- Contorno: un rectángulo redondeado del color del borde y otro blanco adentro
+        local b = math.max(1, math.floor(Screen:scaleBySize(DEF_BOX_BORDER_PX) + 0.5))
+        paintCornerRect(bb, x, y, w, h, r, DEF_BOX_BORDER_COLOR, true, true, true, true)
+        paintCornerRect(bb, x + b, y + b, w - 2*b, h - 2*b, math.max(0, r - b), Blitbuffer.COLOR_WHITE, true, true, true, true)
+    else
+        paintCornerRect(bb, x, y, w, h, r, self.bg_color or DEF_BOX_GRAY, true, true, true, true)
+    end
     if self[1] then self[1]:paintTo(bb, x, y) end
 end
 
@@ -1528,9 +1558,28 @@ local FloatingDictionaryPopup = InputContainer:extend({
     highlight_obj = nil, plugin = nil, current_result_idx = 1,
     word_card = nil, word_card_rect = nil,
 })
+-- ¿Quedó abierto el selector nativo de estilo / color de KOReader? Con el ajuste "Highlight prompt" de KOReader,
+-- addNote() (el botón Note) abre un ButtonSelector y devuelve enseguida: el color elegido se guarda DESPUÉS, y ese
+-- código usa highlight.selected_text. Si la selección se borra antes de que el usuario elija, KOReader falla al
+-- elegir el color (crash).
+local function nativeHighlightPromptPending()
+    local ok, pending = pcall(function()
+        if not (G_reader_settings and G_reader_settings:readSetting("highlight_prompt")) then return false end
+        local stack = UIManager._window_stack
+        if type(stack) ~= "table" then return false end
+        for i = #stack, math.max(1, #stack - 3), -1 do
+            local w = stack[i] and stack[i].widget
+            if w and w.values ~= nil and w.tap_close_callback ~= nil then return true end
+        end
+        return false
+    end)
+    return ok and pending or false
+end
+
 -- Al tocar una acción, el popup se cierra ANTES de ejecutarla, y al cerrarse borra la
 -- selección de texto (highlight.selected_text = nil). Corremos fn con la selección que
--- el popup guardó al abrirse, y después la volvemos a limpiar.
+-- el popup guardó al abrirse, y después la volvemos a limpiar (salvo que KOReader haya dejado
+-- abierto su selector de color / estilo: ahí la selección la limpia KOReader al terminar).
 function FloatingDictionaryPopup.withRestoredSelection(self_obj, fn)
     local hl = self_obj.highlight_obj
     local restored = false
@@ -1539,7 +1588,7 @@ function FloatingDictionaryPopup.withRestoredSelection(self_obj, fn)
         restored = true
     end
     local ok, err = pcall(fn)
-    if restored and hl.selected_text == self_obj.selected_text then
+    if restored and hl.selected_text == self_obj.selected_text and not nativeHighlightPromptPending() then
         hl.selected_text = nil
     end
     return ok, err
@@ -1804,23 +1853,15 @@ function FloatingDictionaryPopup:init()
         local chip_r = math.floor(ext_row_h / 2)   -- cápsula, como la píldora
         local chip_gap = scale(6)
         local chip_text_pad = scale(16)
-        local dict_auto_btn = isDictAutomatic()
-        local base_fs_btn = getDictBaseFontSize(ui_instance)
         local has_two_cols = false
         for _, r in ipairs(rows_to_render) do
             if #r >= 2 then has_two_cols = true; break end
         end
-        local desired_fs = math.max(9, math.floor((base_fs_btn - 4) * getDictFontScale() + 0.5))
+        local desired_fs = DICT_AUTO_BASE - 4
         local min_allowed_fs, cap_fs
-        if dict_auto_btn then
-            desired_fs = math.max(9, math.floor(desired_fs * getScale() + 0.5))
-            cap_fs = math.max(9, math.floor((has_two_cols and 13 or 14) * getScale() + 0.5))
-            min_allowed_fs = math.max(8, math.floor(9 * getScale() + 0.5))
-        else
-            desired_fs = scale(desired_fs)
-            cap_fs = has_two_cols and scaleText(13) or scaleText(14)
-            min_allowed_fs = scaleText(10)
-        end
+        desired_fs = math.max(9, math.floor(desired_fs * getScale() + 0.5))
+        cap_fs = math.max(9, math.floor((has_two_cols and 13 or 14) * getScale() + 0.5))
+        min_allowed_fs = math.max(8, math.floor(9 * getScale() + 0.5))
         local uniform_base_fs = math.min(desired_fs, cap_fs)
         min_allowed_fs = math.min(min_allowed_fs, uniform_base_fs)
         local uniform_fs = uniform_base_fs
@@ -1832,7 +1873,7 @@ function FloatingDictionaryPopup:init()
             for _, spec in ipairs(txt_row) do
                 local fit = min_allowed_fs
                 for test_fs = uniform_base_fs, min_allowed_fs, -1 do
-                    local test_face = getBookFace(ui_instance, test_fs, false, dict_auto_btn)
+                    local test_face = getBookFace(ui_instance, test_fs, false, true)
                     local tw = TextWidget:new({ text = spec.text or "Plug-in", face = test_face })
                     local needed_w = tw:getSize().w
                     tw:free()
@@ -1861,7 +1902,7 @@ function FloatingDictionaryPopup:init()
                 local btn_text = spec.text or "Plug-in"
                 local chosen_fs = uniform_fs
 
-                local plugin_face = getBookFace(ui_instance, chosen_fs, false, dict_auto_btn)
+                local plugin_face = getBookFace(ui_instance, chosen_fs, false, true)
 
                 local btn = PreviewButton:new({
                     icon_svg = nil,
@@ -1941,16 +1982,10 @@ function FloatingDictionaryPopup:init()
     local edit_btn_sz = scale(28)
     local right_gap = scale(6)
 
-    local dict_auto = isDictAutomatic()
-    local base_fs = getDictBaseFontSize(ui_instance)
-    local word_fs = math.max(11, math.floor((base_fs + 5) * getDictFontScale() + 0.5))
-    -- Automatic: tamaño de KiKome, escalado una sola vez por Font:getFace (solo con el zoom del popup)
-    if dict_auto then
-        word_fs = math.max(11, math.floor(word_fs * getScale() + 0.5))
-    else
-        word_fs = scale(word_fs)
-    end
-    local word_face = getBookFace(ui_instance, word_fs, true, dict_auto)
+    local word_fs = getDictBaseFontSize(ui_instance) + 5   -- la palabra acompaña a la definición
+    -- Tamaño de KiKome, escalado una sola vez por Font:getFace (solo con el zoom del popup)
+    word_fs = math.max(11, math.floor(word_fs * getScale() + 0.5))
+    local word_face = getBookFace(ui_instance, word_fs, true, true)
     local raw_display_word = tostring(entry.word or self.text or ""):gsub("\n", " ")
 
     local word_max_w = math.max(scale(80), title_avail_w - right_gap - edit_btn_sz)
@@ -1967,13 +2002,9 @@ function FloatingDictionaryPopup:init()
     local badge_label = (total_dicts > 1)
         and string.format("%d/%d · %s", self.current_result_idx, total_dicts, dict_name)
         or dict_name
-    local badge_fs = math.max(9, math.floor((base_fs - 6) * getDictFontScale() + 0.5))
-    if dict_auto then
-        badge_fs = math.max(9, math.floor(badge_fs * getScale() + 0.5))
-    else
-        badge_fs = scale(badge_fs)
-    end
-    local badge_face = getBookFace(ui_instance, badge_fs, true, dict_auto)
+    local badge_fs = DICT_AUTO_BASE - 6
+    badge_fs = math.max(9, math.floor(badge_fs * getScale() + 0.5))
+    local badge_face = getBookFace(ui_instance, badge_fs, true, true)
 
     local badge_max_w = title_avail_w
     if n_icons > 0 then
@@ -1988,11 +2019,11 @@ function FloatingDictionaryPopup:init()
         face = badge_face,
         max_width = badge_max_w,
         show_parent = self,
-        callback = (total_dicts > 1) and function()
-            local next_idx = (self.current_result_idx % total_dicts) + 1
-            self:switchDict(next_idx)
+        callback = (#(self.all_results or self.results or {}) > 1) and function()
+            self:showDictPicker(self.dict_badge.dimen)
         end or nil,
     })
+    self.dict_badge = dict_badge
     local actual_badge_w = dict_badge:getSize().w
     local badge_pill_h = dict_badge:getSize().h
 
@@ -2078,7 +2109,8 @@ function FloatingDictionaryPopup:init()
     local title_bot_pad = scale(10)
 
     local def_box_w = content_w - (side_pad * 2)
-    local def_pad_x = scale(18)
+    local def_pad_x = scale(14)        -- margen izquierdo del recuadro
+    local def_pad_right = scale(5)     -- margen derecho: la barra de scroll queda contra el borde
     local def_pad_y = scale(11)
     local def_box_r = scale(14)
 
@@ -2103,7 +2135,7 @@ function FloatingDictionaryPopup:init()
         and math.max(min_reading_h, avail_h)
         or math.max(scale(40), math.floor(screen_height * 0.35) - (def_pad_y * 2))
 
-    local html_avail_w = def_box_w - (def_pad_x * 2)
+    local html_avail_w = def_box_w - def_pad_x - def_pad_right
     local def_css = getBaseCss(ui_instance, DEF_BOX_HEX)
     local function makeHtml(h)
         local w = ScrollHtmlWidget:new({
@@ -2137,6 +2169,7 @@ function FloatingDictionaryPopup:init()
         content = self.htmlwidget,
         width = def_box_w,
         pad_x = def_pad_x,
+        pad_right = def_pad_right,
         pad_y = def_pad_y,
         radius = def_box_r,
         bg_color = DEF_BOX_GRAY,
@@ -2512,13 +2545,257 @@ function FloatingDictionaryPopup:onSwipe(arg1, arg2)
     return false
 end
 
-function FloatingDictionaryPopup:switchDict(new_idx)
-    local total_dicts = self.results and #self.results or 1
+-- Menú chico que se despliega junto a la píldora (lista de palabras o de diccionarios). Un toque afuera lo cierra;
+-- si no entran todas las filas, se pagina (deslizando o con la fila de abajo).
+-- back = título de una fila fija arriba que vuelve al menú anterior (on_back)
+-- Una fila con split = true tiene dos zonas: ícono + nombre (on_select) y número + flecha a la derecha (on_words)
+local DictDropdown = InputContainer:extend({ items = nil, anchor = nil, on_select = nil, back = nil, on_back = nil, on_words = nil })
+
+function DictDropdown:init()
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+    self.dimen = Geom:new({ x = 0, y = 0, w = sw, h = sh })
+    self.row_h, self.pad = scale(40), scale(6)
+    local margin, gap = scale(8), scale(4)
+    local zoom = getScale()
+    self.face = RealFont:getFace("cfont", math.floor(15 * zoom + 0.5))
+
+    local a = self.anchor
+    local below = sh - margin - (a.y + a.h + gap)
+    local above = a.y - gap - margin
+    self.head_h = self.back and self.row_h or 0
+    local need = math.min(#self.items, 8) * self.row_h + self.head_h + 2 * self.pad
+    local open_below = need <= below or below >= above
+    local room = open_below and below or above
+    local fit = math.max(2, math.floor((room - 2 * self.pad - self.head_h) / self.row_h))
+    self.paged = #self.items > math.min(fit, 8)
+    self.per_page = self.paged and math.min(fit - 1, 8) or #self.items
+    self.pages = math.max(1, math.ceil(#self.items / self.per_page))
+    self.page = 1
+    for i, item in ipairs(self.items) do
+        if item.selected then self.page = math.ceil(i / self.per_page) end
+    end
+
+    local text_w = 0
+    if self.back then
+        local tw = TextWidget:new({ text = "‹  " .. self.back, face = self.face, bold = true })
+        text_w = tw:getSize().w
+        tw:free()
+    end
+    for _i, item in ipairs(self.items) do
+        local tw = TextWidget:new({ text = item.text, face = self.face, bold = true })
+        text_w = math.max(text_w, tw:getSize().w)
+        tw:free()
+    end
+    self.split_w = scale(68)
+    local extra = (self.items[1] and self.items[1].split) and scale(120) or scale(76)
+    local w = math.max(scale(180), math.min(text_w + extra, sw - 2 * margin))
+    local h = (self.paged and (self.per_page + 1) or #self.items) * self.row_h + self.head_h + 2 * self.pad
+    local x = math.max(margin, math.min(a.x, sw - margin - w))
+    local y = open_below and (a.y + a.h + gap) or (a.y - gap - h)
+    self.card = Geom:new({ x = x, y = y, w = w, h = h })
+
+    if Device:isTouchDevice() then
+        self.ges_events = {
+            TapDrop = { GestureRange:new({ ges = "tap", range = self.dimen }) },
+            SwipeDrop = { GestureRange:new({ ges = "swipe", range = self.dimen }) },
+        }
+    end
+    if Device:hasKeys() then self.key_events = { Close = { { Device.input.group.Back } } } end
+end
+
+function DictDropdown:paintTo(bb)
+    local c, r = self.card, scale(14)
+    local b = math.max(1, scale(1.5))
+    paintCornerRect(bb, c.x, c.y, c.w, c.h, r, Blitbuffer.COLOR_BLACK, true, true, true, true)
+    paintCornerRect(bb, c.x + b, c.y + b, c.w - 2*b, c.h - 2*b, math.max(0, r - b), Blitbuffer.COLOR_WHITE, true, true, true, true)
+
+    local function text(str, x, y, bold, max_w)
+        local tw = TextWidget:new({ text = str, face = self.face, bold = bold, max_width = max_w })
+        local sz = tw:getSize()
+        tw:paintTo(bb, x, y + math.floor((self.row_h - sz.h) / 2))
+        tw:free()
+        return sz.w
+    end
+
+    local first = (self.page - 1) * self.per_page
+    local y = c.y + self.pad
+    if self.back then
+        text("‹  " .. self.back, c.x + scale(16), y, true, c.w - scale(32))
+        bb:paintRect(c.x + scale(12), y + self.row_h - 1, c.w - scale(24), math.max(1, scale(1)), Blitbuffer.COLOR_LIGHT_GRAY)
+        y = y + self.row_h
+    end
+    for i = 1, self.per_page do
+        local item = self.items[first + i]
+        if not item then break end
+        if item.selected then
+            paintCornerRect(bb, c.x + self.pad, y, c.w - 2*self.pad, self.row_h, scale(10), FIELD_GRAY, true, true, true, true)
+        end
+        local tx, max_w = c.x + scale(16), c.w - scale(70)
+        local right_pad = scale(16)
+        if item.split then
+            if item.icon then
+                local isz = scale(18)
+                pcall(function()
+                    local img = ImageWidget:new({ file = item.icon, width = isz, height = isz, alpha = true,
+                        original_in_nightmode = false, file_do_cache = false })
+                    img:paintTo(bb, tx, y + math.floor((self.row_h - isz) / 2))
+                    img:free()
+                end)
+                tx = tx + isz + scale(10)
+            end
+            max_w = c.x + c.w - self.split_w - tx - scale(8)
+        end
+        text(item.text, tx, y, item.selected, max_w)
+        local num = TextWidget:new({ text = tostring(item.right), face = self.face })
+        local nsz = num:getSize()
+        if item.split then
+            -- Botón gris más oscuro para "número ›": se distingue de la zona que filtra
+            local bw, bh = self.split_w - scale(8), self.row_h - scale(10)
+            local bx = c.x + c.w - self.pad - scale(4) - bw
+            paintCornerRect(bb, bx, y + math.floor((self.row_h - bh) / 2), bw, bh, math.floor(bh / 2),
+                Blitbuffer.Color8(0xCC), true, true, true, true)
+            right_pad = c.x + c.w - (bx + math.floor((bw + nsz.w) / 2))
+        end
+        num:paintTo(bb, c.x + c.w - right_pad - nsz.w, y + math.floor((self.row_h - nsz.h) / 2))
+        num:free()
+        y = y + self.row_h
+    end
+    if self.paged then
+        local fy = c.y + c.h - self.pad - self.row_h
+        local label = string.format("‹   %d / %d   ›", self.page, self.pages)
+        local tw = TextWidget:new({ text = label, face = self.face, bold = true })
+        local sz = tw:getSize()
+        tw:paintTo(bb, c.x + math.floor((c.w - sz.w) / 2), fy + math.floor((self.row_h - sz.h) / 2))
+        tw:free()
+    end
+end
+
+function DictDropdown:close()
+    UIManager:close(self, "ui", self.card)
+    return true
+end
+DictDropdown.onClose = DictDropdown.close
+
+function DictDropdown:turnPage(step)
+    local page = math.max(1, math.min(self.pages, self.page + step))
+    if page == self.page then return true end
+    self.page = page
+    UIManager:setDirty(self, function() return "ui", self.card end)
+    return true
+end
+
+function DictDropdown:onTapDrop(_arg, ges)
+    local c, pos = self.card, ges.pos
+    if not pos:intersectWith(c) then return self:close() end
+    if self.back and pos.y < c.y + self.pad + self.head_h then
+        self:close()
+        self.on_back()
+        return true
+    end
+    local row = math.floor((pos.y - c.y - self.pad - self.head_h) / self.row_h) + 1
+    if self.paged and row > self.per_page then
+        return self:turnPage(pos.x < c.x + c.w / 2 and -1 or 1)
+    end
+    local item = row >= 1 and row <= self.per_page and self.items[(self.page - 1) * self.per_page + row]
+    if item then
+        self:close()
+        if item.split and pos.x >= c.x + c.w - self.split_w then
+            self.on_words(item)
+        else
+            self.on_select(item)
+        end
+    end
+    return true
+end
+
+function DictDropdown:onSwipeDrop(_arg, ges)
+    if ges.direction == "north" or ges.direction == "west" then return self:turnPage(1) end
+    if ges.direction == "south" or ges.direction == "east" then return self:turnPage(-1) end
+    return true
+end
+
+-- Menú de la píldora. Con un solo diccionario lista directamente las palabras encontradas. Con varios,
+-- primero los diccionarios: tocar el nombre filtra (tocar el ya filtrado vuelve a mostrar todo) y la flecha
+-- de la derecha abre sus palabras.
+function FloatingDictionaryPopup:showDictPicker(anchor)
+    local all = self.all_results or self.results
+    local names, groups = {}, {}
+    for _i, r in ipairs(all) do
+        local name = tostring(r.dict or "Diccionario")
+        if not groups[name] then
+            names[#names + 1] = name
+            groups[name] = {}
+        end
+        table.insert(groups[name], r)
+    end
+    local popup = self
+    local current = self.results[self.current_result_idx]
+    local rect = anchor:copy()
+
+    local function indexInAll(result)
+        for i, r in ipairs(all) do
+            if r == result then return i end
+        end
+        return 1
+    end
+
+    local showDicts
+    local function showWords(name, back)
+        local list, items = groups[name], {}
+        for i, r in ipairs(list) do
+            items[i] = { text = (tostring(r.word or popup.text or ""):gsub("\n", " ")), right = i,
+                         idx = i, selected = (r == current) }
+        end
+        UIManager:show(DictDropdown:new({
+            items = items,
+            anchor = rect,
+            back = back and name or nil,
+            on_back = function() showDicts() end,
+            -- Saltar a una palabra no activa ni quita el filtro (salvo que sea de otro diccionario)
+            on_select = function(item)
+                if popup.dict_filter == name then
+                    popup:switchDict(item.idx, list, name)
+                else
+                    popup:switchDict(indexInAll(list[item.idx]), all, false)
+                end
+            end,
+        }), "ui")
+    end
+
+    showDicts = function()
+        local items = {}
+        for i, name in ipairs(names) do
+            items[i] = { text = name, right = #groups[name] .. "  ›", id = name, split = true,
+                         icon = getValidSvgPath("book-marked.svg"), selected = popup.dict_filter == name }
+        end
+        UIManager:show(DictDropdown:new({
+            items = items,
+            anchor = rect,
+            on_select = function(item)
+                if popup.dict_filter == item.id then
+                    popup:switchDict(indexInAll(current), all, false)
+                else
+                    popup:switchDict(1, groups[item.id], item.id)
+                end
+            end,
+            on_words = function(item) showWords(item.id, true) end,
+        }), "ui")
+    end
+
+    if #names > 1 then showDicts() else showWords(names[1], false) end
+end
+
+function FloatingDictionaryPopup:switchDict(new_idx, new_results, new_filter)
+    local list = new_results or self.results
+    local total_dicts = list and #list or 1
     if new_idx < 1 or new_idx > total_dicts then return end
 
     local plugin = self.plugin
     local text = self.text
-    local results = self.results
+    local results = list
+    local all_results = self.all_results or self.results
+    local dict_filter = self.dict_filter
+    if new_filter ~= nil then dict_filter = new_filter or nil end
     local boxes = self.boxes
     local anchor_top = self.anchor_top
     local anchor_left = self.anchor_left
@@ -2543,6 +2820,8 @@ function FloatingDictionaryPopup:switchDict(new_idx)
     local popup = FloatingDictionaryPopup:new({
         text = text,
         results = results,
+        all_results = all_results,
+        dict_filter = dict_filter,
         boxes = boxes,
         anchor_top = anchor_top,
         anchor_left = anchor_left,
@@ -3026,6 +3305,17 @@ function FloatingActionMenu:autoPlace(w, h)
     return placeNearLines(w, h, lines, { gap = gap })
 end
 
+-- Corre un botón nativo de KOReader (copiar, diccionario, Wikipedia, traducir...). Sus callbacks leen
+-- highlight.selected_text, que el cierre del menú borra: se repone después de cerrar. No se vuelve a limpiar acá
+-- porque algunos corren recién en el próximo tick (Wikipedia) y ellos mismos llaman a onClose().
+function FloatingActionMenu:runNativeButton(nb)
+    local hl, sel, index = self.highlight_obj, self.selected_text, self.annotation_index
+    UIManager:close(self)
+    if hl and not hl.selected_text then hl.selected_text = sel end
+    local ok, err = pcall(nb.callback, hl, index)
+    if not ok then require("logger").warn("PageScrubber: falló un botón de KOReader del selection menu:", err) end
+end
+
 function FloatingActionMenu:invokeRow1Action(act)
     if act == "select" then
         self:invokeNative("adjust")
@@ -3037,8 +3327,7 @@ function FloatingActionMenu:invokeRow1Action(act)
     end
     local nb = self._native_buttons and self._native_buttons[act]
     if nb and type(nb.callback) == "function" then
-        UIManager:close(self)
-        pcall(nb.callback, self.highlight_obj, self.annotation_index)
+        self:runNativeButton(nb)
     else
         self:invokeNative(act)
     end
@@ -3245,8 +3534,7 @@ function FloatingActionMenu:buildMoreCard()
                 elseif act == "search" and FloatingDictionaryPopup.customSearchEnabled() then
                     self:invokeNative("search")   -- buscador propio (igual que en el diccionario)
                 elseif native_buttons[act] and type(native_buttons[act].callback) == "function" then
-                    UIManager:close(self)
-                    pcall(native_buttons[act].callback, hl, self.annotation_index)
+                    self:runNativeButton(native_buttons[act])
                 else
                     self:invokeNative(act)
                 end
@@ -3850,6 +4138,7 @@ local function invokeAction(self_obj, action_name)
                     self_obj.plugin.ui.dictionary:onLookupWord(text, false, boxes, hl)
                 end
             elseif action_name == "copy" then
+                if hl and not hl.selected_text then hl.selected_text = self_obj.selected_text end
                 if hl and type(hl.copyToClipboard) == "function" then
                     hl:copyToClipboard(text)
                 elseif hl and type(hl.onCopy) == "function" then
@@ -3926,6 +4215,7 @@ local ColorSwatchPopup = InputContainer:extend({
     on_select = nil,   -- function(clave)
     on_cancel = nil,   -- function()
     anchor_fn = nil,   -- function() -> { y = ... }, pop_down  (posición nativa de diálogos, opcional)
+    cols_hint = nil,   -- cantidad de columnas (por defecto 3)
 })
 
 function ColorSwatchPopup:init()
@@ -3933,7 +4223,7 @@ function ColorSwatchPopup:init()
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new({ x = 0, y = 0, w = sw, h = sh })
 
-    local cols = 3
+    local cols = self.cols_hint or 3
     -- Solo entradas válidas: { nombre, clave, color }
     local clean = {}
     for _, v in ipairs(self.values or {}) do
@@ -4037,6 +4327,7 @@ function ColorSwatchPopup:init()
             name = tostring(v[1] or v[2] or ""),
             key = v[2],
             color = v[3],
+            icon_svg = v[4],   -- solo para el selector de estilos: el svg de cada estilo (en vez de un color)
             dimen = Geom:new({
                 x = x + self.pad + col * self.cell_w,
                 y = y + self.pad + row * self.cell_h,
@@ -4100,12 +4391,35 @@ function ColorSwatchPopup:paintTo(bb, x, y)
 
             local inset = outer_ring + gap
             local inner = d - inset * 2
-            local fill = cell.color or Blitbuffer.COLOR_GRAY
-            local ok_fill = pcall(function()
-                paintColorFill(bb, cx + inset, cy + inset, inner, inner, math.floor(inner / 2), fill)
-            end)
-            if not ok_fill then
-                paintCornerRect(bb, cx + inset, cy + inset, inner, inner, math.floor(inner / 2), Blitbuffer.COLOR_GRAY, true, true, true, true)
+            if cell.icon_svg then
+                -- Selector de estilos: círculo gris claro con el mismo ícono que usa el selection menu para ese estilo
+                paintCornerRect(bb, cx + inset, cy + inset, inner, inner, math.floor(inner / 2), Blitbuffer.COLOR_LIGHT_GRAY, true, true, true, true)
+                if cell.icon_widget == nil then
+                    local icon_sz = math.floor(inner * 0.6)
+                    local ok_i, widget = pcall(function()
+                        return ImageWidget:new{
+                            file = getValidSvgPath(cell.icon_svg),
+                            width = icon_sz, height = icon_sz,
+                            alpha = true, fgcolor = Blitbuffer.COLOR_BLACK,
+                            original_in_nightmode = false, file_do_cache = false,
+                        }
+                    end)
+                    cell.icon_widget = ok_i and widget or false
+                end
+                if cell.icon_widget then
+                    pcall(function()
+                        local isz = cell.icon_widget:getSize()
+                        cell.icon_widget:paintTo(bb, cx + math.floor((d - isz.w) / 2), cy + math.floor((d - isz.h) / 2))
+                    end)
+                end
+            else
+                local fill = cell.color or Blitbuffer.COLOR_GRAY
+                local ok_fill = pcall(function()
+                    paintColorFill(bb, cx + inset, cy + inset, inner, inner, math.floor(inner / 2), fill)
+                end)
+                if not ok_fill then
+                    paintCornerRect(bb, cx + inset, cy + inset, inner, inner, math.floor(inner / 2), Blitbuffer.COLOR_GRAY, true, true, true, true)
+                end
             end
 
             -- max_width + "…" como último recurso: nunca invade la celda de al lado
@@ -4147,6 +4461,10 @@ function ColorSwatchPopup:onTap(_arg, ges)
 end
 
 function ColorSwatchPopup:onCloseWidget()
+    for _, cell in ipairs(self.cells or {}) do
+        if cell.icon_widget then pcall(function() cell.icon_widget:free() end) end
+        cell.icon_widget = nil
+    end
     UIManager:setDirty(nil, function() return "ui", self.card_rect end)
 end
 
@@ -4178,6 +4496,40 @@ local function buildColorValues(hl)
         end
     end
     return list
+end
+
+-- Con "Menu notes" activado, Note no muestra ningún selector previo (ajuste "Highlight prompt" de KOReader): se
+-- guarda el resaltado con el estilo y color por defecto y se abre el menú de notas, donde se eligen.
+local function directNotePrompt(hl, caller_callback)
+    if hl.highlight_dialog then
+        pcall(function() UIManager:close(hl.highlight_dialog) end)
+        hl.highlight_dialog = nil
+    end
+    if hl.hold_pos and not hl.selected_text then pcall(function() hl:highlightFromHoldPos() end) end
+    local sel = hl.selected_text
+    if not (sel and sel.pos0 and sel.pos1) then return end
+
+    local vh = hl.view and hl.view.highlight
+    local style, color_name = vh and vh.saved_drawer, vh and vh.saved_color
+    local index
+    local ok, err = pcall(function()
+        if style then sel.drawer = style end
+        if color_name then sel.color = color_name end
+        index = hl:saveHighlight(true)
+        -- Con selecciones largas saveHighlight(true) puede perder drawer / color: se verifica el resultado
+        local annotation = hl.ui and hl.ui.annotation
+        local item = type(index) == "number" and annotation and annotation.annotations and annotation.annotations[index]
+        if type(item) == "table" then
+            if style and not item.drawer then item.drawer = style end
+            if color_name and not item.color then item.color = color_name end
+        end
+    end)
+    if not ok then logger.warn("PageScrubber: no se pudo guardar el resaltado de la nota:", err) end
+    pcall(function() hl:clear() end)
+    if index and caller_callback then
+        local ok_cb, err_cb = pcall(caller_callback, index)
+        if not ok_cb then logger.warn("PageScrubber: falló la apertura de la nota:", err_cb) end
+    end
 end
 
 local function invokeHoldAction(self_obj, action_name, anchor_pos)
@@ -5101,9 +5453,38 @@ local function showNotesEditor(bm, plugin, item_or_index, is_new_note, new_note,
     if not NotesDialog then return false end
     local ui = bm.ui or plugin.ui
     -- El texto se escribe con la letra del libro, del mismo tamaño que el de las tarjetas del diccionario
-    local raw = getDictBaseFontSize(ui) * getDictFontScale()
-    local face = getBookFace(ui, math.max(8, math.floor(raw + 0.5)), false, true)
-    return NotesDialog.show(bm, item_or_index, is_new_note, new_note, caller_callback, { face = face })
+    local face = getBookFace(ui, math.max(8, math.floor(getDictBaseFontSize(ui) + 0.5)), false, true)
+    -- Píldoras de estilo y color (el diálogo solo las muestra en highlights, no en marcadores de página)
+    local marks
+    local hl = ui and ui.highlight
+    local ok_v, colors = pcall(buildColorValues, hl)
+    if hl and ok_v and type(colors) == "table" and #colors > 0 then
+        local vh = ui.view and ui.view.highlight
+        marks = {
+            styles = {
+                { key = "lighten", icon = getValidSvgPath("highlighter.svg") },
+                { key = "underscore", icon = getValidSvgPath("underline.svg") },
+                { key = "strikeout", icon = getValidSvgPath("strikethrough.svg") },
+                { key = "invert", icon = getValidSvgPath("contrast.svg") },
+            },
+            colors = colors,
+            default_style = (vh and vh.saved_drawer) or "lighten",
+            default_color = (vh and vh.saved_color) or "yellow",
+            paint_color = paintColorFill,
+            -- Abre el selector de colores del plugin; on_done(clave) o on_done(nil) si se cerró sin elegir
+            pick_color = function(current, on_done)
+                local popup = ColorSwatchPopup:new({
+                    values = colors,
+                    current = current,
+                    on_select = function(key) on_done(key) end,
+                    on_cancel = function() on_done(nil) end,
+                })
+                UIManager:show(popup)
+                return popup
+            end,
+        }
+    end
+    return NotesDialog.show(bm, item_or_index, is_new_note, new_note, caller_callback, { face = face, marks = marks })
 end
 
 function FloatingDictionaryPopup:invokeNative(a) invokeAction(self, a) end
@@ -5537,6 +5918,28 @@ function FloatingDict:patchSystem()
                 return orig_set_note(bm_self, item_or_index, is_new_note, new_note, caller_callback)
             end
             ReaderBookmark._ps_notes_class_patched = true
+        end
+    end
+
+    -- Note con "Menu notes": mientras corre addNote() (y solo ahí) se saltea el selector "Highlight prompt".
+    -- Se parchea addNote y no el selector, que también usan otras acciones (Highlight nativo).
+    if ReaderHighlight and NotesDialog then
+        ReaderHighlight._ps_notes_plugin = plugin
+        if not ReaderHighlight._ps_addnote_patched and type(ReaderHighlight.addNote) == "function" then
+            local orig_add_note = ReaderHighlight.addNote
+            ReaderHighlight.addNote = function(hl_self, ...)
+                local active_plugin = ReaderHighlight._ps_notes_plugin
+                if not (active_plugin and active_plugin:isNotesMenuEnabled())
+                    or rawget(hl_self, "showHighlightPrompt") ~= nil
+                    or type(hl_self.showHighlightPrompt) ~= "function" then
+                    return orig_add_note(hl_self, ...)
+                end
+                hl_self.showHighlightPrompt = directNotePrompt
+                local ok, err = pcall(orig_add_note, hl_self, ...)
+                hl_self.showHighlightPrompt = nil
+                if not ok then error(err, 0) end
+            end
+            ReaderHighlight._ps_addnote_patched = true
         end
     end
 

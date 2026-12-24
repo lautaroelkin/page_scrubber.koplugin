@@ -1469,7 +1469,8 @@ function ScrubberSettings:getPageDefinition(page_id)
                 },
                 {
                     text = _("Dictionary text size"),
-                    value = ({ very_small = _("Very small"), small = _("Small"), normal = _("Normal"), large = _("Large"), very_large = _("Very large"), automatic = _("Automatic") })[self:readSetting("page_scrubber_dict_font_size", "normal")] or "",
+                    value = self:readSetting("page_scrubber_dict_font_size", "automatic") == "normal"
+                        and _("Follow book text size") or _("Follow screen DPI"),
                     icon = "pencil-ruler.svg",
                     kind = "submenu",
                     target = "dict_text_size",
@@ -1589,16 +1590,12 @@ function ScrubberSettings:getPageDefinition(page_id)
         })
 
     elseif page_id == "dict_text_size" then
-        local cur = self:readSetting("page_scrubber_dict_font_size", "normal")
+        local cur = self:readSetting("page_scrubber_dict_font_size", "automatic")
         return {
             title = _("Dictionary text size"),
             items = {
-                { text = _("Very small"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "very_small", checked = (cur == "very_small") },
-                { text = _("Small"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "small", checked = (cur == "small") },
-                { text = _("Normal"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "normal", checked = (cur == "normal") },
-                { text = _("Large"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "large", checked = (cur == "large") },
-                { text = _("Very large"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "very_large", checked = (cur == "very_large") },
-                { text = _("Automatic"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "automatic", checked = (cur == "automatic") },
+                { text = _("Follow book text size"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "normal", checked = (cur == "normal") },
+                { text = _("Follow screen DPI"), icon = nil, kind = "radio", setting = "page_scrubber_dict_font_size", val = "automatic", checked = (cur ~= "normal") },
             }
         }
 
